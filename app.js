@@ -354,7 +354,7 @@ function weightCompare(kg){
 function profScript(n){
   const m = D[n-1], t = activeTrainer(), f = found[n], who = t ? t.name : "junger Trainer";
   const ty = m.t.map(x => TYPES[x] || x), out = [];
-  const young = !!OWN_AGE[profPref("age", "erfahren")]?.young && useOwnVoice();
+  const young = !!OWN_AGE[profPref("age", "jung und motiviert")]?.young && useOwnVoice();
   if (young) out.push(n % 2 ? `Hey ${who}! Wow, schau mal, wen wir hier haben!` : `Super, ${who}! Das wird spannend!`);
   else out.push(n % 2 ? `Hallo ${who}! Schön, dass du da bist.` : `Ah, ${who}! Gut, dass du fragst.`);
   out.push(`Das hier ist ${m.de}, Nummer ${n} im Pokédex.`);
@@ -462,7 +462,7 @@ async function ownSpeak(chunks, onLine, onEnd){
   const tok = prof.token;
   if (!own.ctx || own.ctx.state === "closed") own.ctx = new (window.AudioContext || window.webkitAudioContext)();
   const ctx = own.ctx; ctx.resume().catch(() => {});
-  const age = OWN_AGE[profPref("age", "erfahren")] ?? OWN_AGE.erfahren;
+  const age = OWN_AGE[profPref("age", "jung und motiviert")] ?? OWN_AGE["jung und motiviert"];
   const rate = (OWN_RATE[profPref("pitch", "tief")] ?? 0.9) * age.rate, ls = (OWN_LS[profPref("rate", "normal")] ?? 0.85) * (age.lsMul || 1), noiseW = age.noiseW;
   own.lfos = own.lfos || []; const chain = ageChain(ctx, age);
   own.sources = []; let t = 0;
@@ -677,7 +677,7 @@ function viewStats(){
     <div class="line"><span>Tempo und Stimmlage</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><select id="selRate" aria-label="Tempo">${Object.keys(PROF_RATE).map(k => `<option ${profPref("rate","normal")===k?"selected":""}>${k}</option>`).join("")}</select>
       <select id="selPitch" aria-label="Stimmlage">${Object.keys(PROF_PITCH).map(k => `<option ${profPref("pitch","tief")===k?"selected":""}>${k}</option>`).join("")}</select>
-      <select id="selAge" aria-label="Klang der Stimme">${Object.keys(OWN_AGE).map(k => `<option value="${k}" ${profPref("age","erfahren")===k?"selected":""}>Klang: ${k}</option>`).join("")}</select></span></div>
+      <select id="selAge" aria-label="Klang der Stimme">${Object.keys(OWN_AGE).map(k => `<option value="${k}" ${profPref("age","jung und motiviert")===k?"selected":""}>Klang: ${k}</option>`).join("")}</select></span></div>
     <p class="prof-note" id="sysNote" style="margin:0">Du hörst eine Frauenstimme? Dann stell im Handy eine männliche deutsche Stimme ein. Samsung: Einstellungen → Allgemeine Verwaltung → Text-zu-Sprache → beim bevorzugten Modul auf das Zahnrad → Deutsch → männliche Stimme wählen. Andere Android-Handys: Einstellungen → Bedienungshilfen → Text-in-Sprache. Danach die App einmal schließen und neu öffnen.</p>
     <div class="line"><span>Alle Trainer und Funde sichern oder auf ein neues Handy übertragen</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" id="bExport">Sicherung speichern</button><button class="btn small" id="bImport">Sicherung laden</button></span></div>

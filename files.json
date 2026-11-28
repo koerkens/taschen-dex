@@ -1,6 +1,6 @@
 {
  "version": "1.5.0",
- "notes": "Neu: Klang \u201ejung und motiviert\u201c f\u00fcr den Professor.",
+ "notes": "Neu: Der Professor klingt jung und motiviert (unter Sammlung umstellbar).",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 73561,
-   "hash": "9444d78b5213baee"
+   "size": 73604,
+   "hash": "36de6ef884f77c98"
   },
   {
    "path": "data/dex.json",
