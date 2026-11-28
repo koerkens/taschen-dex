@@ -354,7 +354,9 @@ function weightCompare(kg){
 function profScript(n){
   const m = D[n-1], t = activeTrainer(), f = found[n], who = t ? t.name : "junger Trainer";
   const ty = m.t.map(x => TYPES[x] || x), out = [];
-  out.push(n % 2 ? `Hallo ${who}! Schön, dass du da bist.` : `Ah, ${who}! Gut, dass du fragst.`);
+  const young = !!OWN_AGE[profPref("age", "erfahren")]?.young && useOwnVoice();
+  if (young) out.push(n % 2 ? `Hey ${who}! Wow, schau mal, wen wir hier haben!` : `Super, ${who}! Das wird spannend!`);
+  else out.push(n % 2 ? `Hallo ${who}! Schön, dass du da bist.` : `Ah, ${who}! Gut, dass du fragst.`);
   out.push(`Das hier ist ${m.de}, Nummer ${n} im Pokédex.`);
   out.push(`${m.de} ist ein ${m.g}${m.leg ? ", und zwar ein legendäres! Davon gibt es nur ganz wenige" : m.myth ? ", und zwar ein mysteriöses! Man bekommt es fast nie zu sehen" : ""}.`);
   out.push(ty.length > 1 ? `Es gehört zu den Typen ${ty[0]} und ${ty[1]}.` : `Es ist vom Typ ${ty[0]}.`);
@@ -366,9 +368,9 @@ function profScript(n){
   if (next.length === 1) out.push(`Wenn es stärker wird, kann es sich zu ${next[0].de} entwickeln.`);
   else if (next.length > 1) out.push(`Es kann sich auf ${next.length} verschiedene Arten weiterentwickeln, zum Beispiel zu ${next[0].de} oder ${next[1].de}.`);
   if (!pre && !next.length) out.push("Es entwickelt sich nicht weiter.");
-  if (f) out.push(`Du hast ${m.de} schon entdeckt${MED[f.medium] && f.medium !== "other" ? `, und zwar als ${MED[f.medium]}` : ""}. Großartige Arbeit!`);
+  if (f) out.push(`Du hast ${m.de} schon entdeckt${MED[f.medium] && f.medium !== "other" ? `, und zwar als ${MED[f.medium]}` : ""}. ${young ? "Mega, richtig stark gemacht!" : "Großartige Arbeit!"}`);
   else out.push(`Du hast ${m.de} noch nicht entdeckt. Halte die Augen offen und mach ein Foto, wenn du es siehst!`);
-  out.push("Viel Erfolg beim Sammeln!");
+  out.push(young ? "Los geht's, ab auf Entdeckungstour!" : "Viel Erfolg beim Sammeln!");
   return out.filter(Boolean);
 }
 const prof = {speaking: false, voices: [], token: 0};
@@ -395,6 +397,7 @@ const OWN_LS = {ruhig: 1.0, normal: 0.85, schnell: 0.74}, OWN_RATE = {normal: 1.
 // Altersklang: tiefer und langsamer abspielen, leichtes Zittern (Vibrato + Tremolo), weicherer Klang
 const OWN_AGE = {
   normal:     {rate: 1.0,  vib: 0,  trem: 0,    lp: 0,    pause: 0.15},
+  "jung und motiviert": {rate: 1.1, lsMul: 0.9, noiseW: 0.55, vib: 0, trem: 0, lp: 0, presence: 4, pause: 0.1, young: true},
   erfahren:   {rate: 0.97, vib: 0,  trem: 0,    lp: 0, warm: 2, presence: 3, pause: 0.3},
   alt:        {rate: 0.94, vib: 14, trem: 0.06, lp: 4800, pause: 0.25},
   "sehr alt": {rate: 0.9,  vib: 24, trem: 0.1,  lp: 3800, pause: 0.35}
@@ -460,13 +463,13 @@ async function ownSpeak(chunks, onLine, onEnd){
   if (!own.ctx || own.ctx.state === "closed") own.ctx = new (window.AudioContext || window.webkitAudioContext)();
   const ctx = own.ctx; ctx.resume().catch(() => {});
   const age = OWN_AGE[profPref("age", "erfahren")] ?? OWN_AGE.erfahren;
-  const rate = (OWN_RATE[profPref("pitch", "tief")] ?? 0.9) * age.rate, ls = OWN_LS[profPref("rate", "normal")] ?? 0.85;
+  const rate = (OWN_RATE[profPref("pitch", "tief")] ?? 0.9) * age.rate, ls = (OWN_LS[profPref("rate", "normal")] ?? 0.85) * (age.lsMul || 1), noiseW = age.noiseW;
   own.lfos = own.lfos || []; const chain = ageChain(ctx, age);
   own.sources = []; let t = 0;
-  let next = ownCall({type: "synth", text: ttsText(chunks[0]), lengthScale: ls});
+  let next = ownCall({type: "synth", text: ttsText(chunks[0]), lengthScale: ls, noiseW});
   for (let i = 0; i < chunks.length; i++) {
     const audio = await next; if (tok !== prof.token) return;
-    if (i + 1 < chunks.length) next = ownCall({type: "synth", text: ttsText(chunks[i+1]), lengthScale: ls});
+    if (i + 1 < chunks.length) next = ownCall({type: "synth", text: ttsText(chunks[i+1]), lengthScale: ls, noiseW});
     const buf = ctx.createBuffer(1, audio.length, 22050); buf.copyToChannel(audio, 0);
     const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.connect(chain.input);
     if (chain.vib && src.detune) chain.vib.connect(src.detune);

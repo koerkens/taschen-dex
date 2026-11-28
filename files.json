@@ -1,6 +1,6 @@
 {
- "version": "1.4.4",
- "notes": "Professor klingt klarer.",
+ "version": "1.5.0",
+ "notes": "Neu: Klang \u201ejung und motiviert\u201c f\u00fcr den Professor.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 73079,
-   "hash": "e295f3dd35fb20f6"
+   "size": 73561,
+   "hash": "9444d78b5213baee"
   },
   {
    "path": "data/dex.json",
@@ -119,8 +119,8 @@
   },
   {
    "path": "tts-worker.js",
-   "size": 1827,
-   "hash": "dd17b53cf91a5e64"
+   "size": 1839,
+   "hash": "74fb75727e3b3882"
   },
   {
    "path": "vendor/ort-wasm-simd-threaded.mjs",

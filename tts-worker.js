@@ -24,7 +24,7 @@ onmessage = async e => {
     const r = await sess.run({
       input: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]),
       input_lengths: new ort.Tensor("int64", BigInt64Array.from([BigInt(ids.length)]), [1]),
-      scales: new ort.Tensor("float32", Float32Array.from([0.5, m.lengthScale || 1, 0.333]), [3])
+      scales: new ort.Tensor("float32", Float32Array.from([0.5, m.lengthScale || 1, m.noiseW ?? 0.333]), [3])
     });
     const audio = new Float32Array(r.output.data); // Kopie: das Original kann im WASM-Speicher liegen
     postMessage({type: "audio", id: m.id, audio}, [audio.buffer]);
