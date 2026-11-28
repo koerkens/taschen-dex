@@ -318,6 +318,98 @@ async function describeSearch(q){
   return out.sort((a, b) => b.s - a.s).slice(0, 8);
 }
 
+/* ================= Professor (Sprachausgabe des Handys, offline) ================= */
+const PROF_SVG = `<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="32" fill="#cfe3ea"/>
+  <path d="M10 64c2-12 10-18 22-18s20 6 22 18z" fill="#fff" stroke="#9fb3ba" stroke-width="1.5"/><path d="M27 46l5 9 5-9" fill="#3c6e8f"/>
+  <ellipse cx="32" cy="31" rx="13" ry="15" fill="#f1c9a5"/>
+  <path d="M18 28c-1-11 6-17 14-17s15 6 14 17c-2-5-5-8-8-8-3 3-9 3-13 1-3 1-6 3-7 7z" fill="#e8e8e8" stroke="#bdbdbd"/>
+  <circle cx="26.5" cy="31" r="4.2" fill="none" stroke="#3a3a3a" stroke-width="1.6"/><circle cx="37.5" cy="31" r="4.2" fill="none" stroke="#3a3a3a" stroke-width="1.6"/>
+  <path d="M30.7 31h2.6" stroke="#3a3a3a" stroke-width="1.6"/><circle cx="26.5" cy="31.5" r="1.3" fill="#3a3a3a"/><circle cx="37.5" cy="31.5" r="1.3" fill="#3a3a3a"/>
+  <path d="M27 39q5 4 10 0" fill="none" stroke="#9a5b45" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+const STATSPOKEN = ["seine Ausdauer","sein Angriff","seine Verteidigung","sein Spezial-Angriff","seine Spezial-Verteidigung","seine Schnelligkeit"];
+const num = x => x.toLocaleString("de-DE", {maximumFractionDigits: 1});
+function sizeCompare(m){
+  if (m < 0.3) return "so klein, dass es in eine Hosentasche passen würde";
+  if (m < 0.6) return "etwa so groß wie eine Katze";
+  if (m < 1.0) return "etwa so groß wie ein Kindergartenkind";
+  if (m < 1.5) return "etwa so groß wie ein Schulkind";
+  if (m < 2.1) return "etwa so groß wie ein Erwachsener";
+  if (m < 4) return "größer als eine Zimmertür";
+  if (m < 10) return "so groß wie ein Haus";
+  return "riesig, größer als ein Wal";
+}
+function weightCompare(kg){
+  if (kg < 1) return "leichter als ein Liter Milch";
+  if (kg < 6) return "ungefähr so schwer wie eine Katze";
+  if (kg < 20) return "ungefähr so schwer wie ein Hund";
+  if (kg < 45) return "ungefähr so schwer wie ein Schulkind";
+  if (kg < 120) return "ungefähr so schwer wie ein Erwachsener";
+  if (kg < 400) return "so schwer wie ein Bär";
+  if (kg < 1200) return "so schwer wie ein Auto";
+  return "schwerer als ein Lastwagen voller Steine";
+}
+function profScript(n){
+  const m = D[n-1], t = activeTrainer(), f = found[n], who = t ? t.name : "junger Trainer";
+  const ty = m.t.map(x => TYPES[x] || x), out = [];
+  out.push(n % 2 ? `Hallo ${who}! Schön, dass du da bist.` : `Ah, ${who}! Gut, dass du fragst.`);
+  out.push(`Das hier ist ${m.de}, Nummer ${n} im Pokédex.`);
+  out.push(`${m.de} ist ein ${m.g}${m.leg ? ", und zwar ein legendäres! Davon gibt es nur ganz wenige" : m.myth ? ", und zwar ein mysteriöses! Man bekommt es fast nie zu sehen" : ""}.`);
+  out.push(ty.length > 1 ? `Es gehört zu den Typen ${ty[0]} und ${ty[1]}.` : `Es ist vom Typ ${ty[0]}.`);
+  if (m.f) out.push(...m.f.split(/(?<=[.!?])\s+/));
+  out.push(`${m.de} ist ${num(m.h/10)} Meter groß, also ${sizeCompare(m.h/10)}. Und es wiegt ${num(m.w/10)} Kilogramm, das ist ${weightCompare(m.w/10)}.`);
+  const best = m.s.indexOf(Math.max(...m.s)); out.push(`Seine größte Stärke ist ${STATSPOKEN[best]}.`);
+  const pre = m.from ? D[m.from-1] : null, next = D.filter(x => x.from === n);
+  if (pre) out.push(`Es entwickelt sich aus ${pre.de}.`);
+  if (next.length === 1) out.push(`Wenn es stärker wird, kann es sich zu ${next[0].de} entwickeln.`);
+  else if (next.length > 1) out.push(`Es kann sich auf ${next.length} verschiedene Arten weiterentwickeln, zum Beispiel zu ${next[0].de} oder ${next[1].de}.`);
+  if (!pre && !next.length) out.push("Es entwickelt sich nicht weiter.");
+  if (f) out.push(`Du hast ${m.de} schon entdeckt${MED[f.medium] && f.medium !== "other" ? `, und zwar als ${MED[f.medium]}` : ""}. Großartige Arbeit!`);
+  else out.push(`Du hast ${m.de} noch nicht entdeckt. Halte die Augen offen und mach ein Foto, wenn du es siehst!`);
+  out.push("Viel Erfolg beim Sammeln!");
+  return out.filter(Boolean);
+}
+const prof = {speaking: false, voices: [], token: 0};
+const synth = window.speechSynthesis;
+function loadVoices(){ if (!synth) return []; prof.voices = synth.getVoices().filter(v => /^de(-|_|$)/i.test(v.lang)); return prof.voices; }
+if (synth) { loadVoices(); synth.addEventListener?.("voiceschanged", loadVoices); }
+function pickVoice(){
+  const vs = prof.voices; if (!vs.length) return null;
+  let saved = null; try { saved = localStorage.getItem("tdex-voice"); } catch {}
+  const s = vs.find(v => v.voiceURI === saved); if (s) return s;
+  const male = /(male|männ|mann|markus|yannick|martin|stefan|helmut|hans|viktor|conrad|killian|florian|jonas|deb|deg|-x-.*#male)/i;
+  return vs.find(v => male.test(v.name) && v.localService) || vs.find(v => male.test(v.name)) || vs.find(v => v.localService) || vs[0];
+}
+function profStop(){ prof.token++; prof.speaking = false; try { synth?.cancel(); } catch {} const b = $("#bProf"); if (b) b.classList.remove("on"); }
+function profSpeak(lines, onLine, onEnd){
+  profStop(); if (!synth) { onEnd?.("nosynth"); return; }
+  const v = pickVoice(), tok = ++prof.token; prof.speaking = true; let i = 0;
+  const next = () => {
+    if (tok !== prof.token) return;
+    if (i >= lines.length) { prof.speaking = false; onEnd?.(); return; }
+    const u = new SpeechSynthesisUtterance(lines[i]); u.lang = v?.lang || "de-DE"; if (v) u.voice = v;
+    u.pitch = 0.8; u.rate = 0.92;
+    const k = i; u.onstart = () => tok === prof.token && onLine?.(k);
+    u.onend = () => { i++; next(); }; u.onerror = () => { i++; next(); };
+    synth.speak(u);
+  };
+  next();
+}
+function bindProf(n){
+  const b = $("#bProf"), box = $("#profBox"); if (!b) return;
+  b.onclick = () => {
+    if (prof.speaking) { profStop(); box.hidden = true; return; }
+    const lines = profScript(n); loadVoices();
+    box.hidden = false;
+    box.innerHTML = `<div class="prof-av">${PROF_SVG}</div><div class="prof-bubble"><div class="eyebrow">Der Professor erklärt</div>
+      <p>${lines.map((l, i) => `<span data-l="${i}">${esc(l)}</span>`).join(" ")}</p>
+      ${!synth || !prof.voices.length ? `<p class="prof-note">Auf diesem Handy ist keine deutsche Stimme eingerichtet, darum steht die Erklärung hier zum Vorlesen. So geht's: Android: Einstellungen → Bedienungshilfen → Text-in-Sprache → Deutsch installieren. iPhone: Einstellungen → Bedienungshilfen → Gesprochene Inhalte → Stimmen → Deutsch.</p>` : ""}</div>`;
+    if (!synth) return; // ohne Sprachausgabe bleibt der Text zum Vorlesen
+    b.classList.add("on");
+    profSpeak(lines, k => { box.querySelectorAll("[data-l]").forEach(s => s.classList.toggle("now", +s.dataset.l === k)); box.querySelector(`[data-l="${k}"]`)?.scrollIntoView?.({block: "nearest", behavior: "smooth"}); },
+      () => { b.classList.remove("on"); box.querySelectorAll(".now").forEach(s => s.classList.remove("now")); });
+  };
+}
+
 /* ================= Ansichten ================= */
 function viewDex(){
   const opts = GENR.map((g,i) => `<option value="${i+1}" ${ui.gen==String(i+1)?"selected":""}>Gen ${i+1} · ${GENNAME[i]}</option>`).join("");
@@ -400,7 +492,9 @@ function viewMon(n){
   <div class="hero">${spr(n)}
     <div><div class="no">Nr. ${pad(n)} · Gen ${m.gen}</div><h1>${esc(m.de)}</h1>
       <div style="color:var(--muted);margin:2px 0 8px">${esc(m.g)}${m.en!==m.de?` · engl. ${esc(m.en)}`:""}${flags.length?` · ${flags.join(", ")}`:""}</div>
-      ${tyChips(m.t)}</div></div>
+      ${tyChips(m.t)}
+      <button class="btn prof-btn" id="bProf" type="button"><span class="prof-mini">${PROF_SVG}</span><span class="lbl-play">Professor erklärt</span><span class="lbl-stop">Stopp</span></button></div></div>
+  <div class="prof" id="profBox" hidden></div>
   <div class="cols">
     <div class="box"><h2>Beschreibung</h2><p class="flavor">${esc(m.f)}</p>
       <div class="facts">
@@ -426,6 +520,7 @@ function viewMon(n){
   </div>`;
 }
 function bindMon(n){
+  bindProf(n);
   const b = $("#unfind"); if (!b) return;
   let armed = false;
   b.addEventListener("click", async () => {
@@ -461,6 +556,8 @@ function viewStats(){
     <div class="line"><span>Version <b>${esc(off.current?.version || "–")}</b>${off.current ? " · offline bereit" : " · noch nicht offline eingerichtet"}</span>
       <button class="btn small" id="bUpd">Nach Updates suchen</button></div>
     <div id="updMsg" style="color:var(--muted);font-size:14px"></div>
+    <div class="line"><label for="selVoice">Stimme des Professors</label>
+      <span style="display:flex;gap:6px;flex-wrap:wrap;min-width:0"><select id="selVoice" style="max-width:220px"></select><button class="btn small" id="bVoiceTest">Probe hören</button></span></div>
     <div class="line"><span>Alle Trainer und Funde sichern oder auf ein neues Handy übertragen</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" id="bExport">Sicherung speichern</button><button class="btn small" id="bImport">Sicherung laden</button></span></div>
     <input type="file" id="inImport" accept="application/json,.json" hidden>
@@ -476,6 +573,15 @@ function bindStats(){
     const list = [...trainers].sort((a, b) => (c[b.id] || 0) - (c[a.id] || 0));
     rk.innerHTML = list.map((t, i) => `<a href="#trainer" class="rank-row ${t.id === activeId ? "me" : ""}"><span class="pl">${i+1}.</span>${avatarHtml(t, 30)}<span class="tn">${esc(t.name)}</span><span class="n">${c[t.id] || 0}</span></a>`).join("");
   });
+  const sv = $("#selVoice");
+  const fillVoices = () => {
+    const vs = loadVoices(), cur = pickVoice();
+    sv.innerHTML = vs.length ? vs.map(v => `<option value="${esc(v.voiceURI)}" ${cur && v.voiceURI === cur.voiceURI ? "selected" : ""}>${esc(v.name)}${v.localService ? "" : " (online)"}</option>`).join("") : `<option>Keine deutsche Stimme gefunden</option>`;
+    sv.disabled = !vs.length;
+  };
+  fillVoices(); synth?.addEventListener?.("voiceschanged", fillVoices);
+  sv.onchange = () => { try { localStorage.setItem("tdex-voice", sv.value); } catch {} };
+  $("#bVoiceTest").onclick = () => profSpeak([`Hallo ${activeTrainer()?.name || ""}! Ich bin der Professor. Ich erkläre dir alle Pokémon.`]);
   const msg = $("#updMsg");
   $("#bUpd").onclick = async () => {
     msg.textContent = "Suche nach Updates …";
@@ -731,6 +837,7 @@ function render(){
   const tab = m ? "dex" : (["scan","sammlung"].includes(h) ? h : "dex");
   document.querySelectorAll(".tab").forEach(t => { if (t.dataset.tab === tab) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current"); });
   if (h !== "scan") stopCam();
+  profStop();
   const same = h === lastRoute, y = scrollY;
   if (m) { v.innerHTML = viewMon(+m[1]); bindMon(+m[1]); }
   else if (h === "scan") { v.innerHTML = viewScan(); bindScan(); }

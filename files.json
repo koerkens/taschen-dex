@@ -1,6 +1,6 @@
 {
- "version": "1.2.0",
- "notes": "Neu: KI-Suche. Beschreibe ein Pok\u00e9mon, z. B. \u201egelbe Maus mit roten Backen\u201c.",
+ "version": "1.3.0",
+ "notes": "Neu: Der Professor erkl\u00e4rt jedes Pok\u00e9mon.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 52688,
-   "hash": "3fbaccbabb0143ce"
+   "size": 60714,
+   "hash": "69b98d69b588b917"
   },
   {
    "path": "data/dex.json",
@@ -114,8 +114,8 @@
   },
   {
    "path": "style.css",
-   "size": 18375,
-   "hash": "81a7ec73af68bf3a"
+   "size": 19618,
+   "hash": "bf6ca65475384212"
   },
   {
    "path": "vendor/ort-wasm-simd-threaded.mjs",
