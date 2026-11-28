@@ -1,6 +1,6 @@
 {
- "version": "1.1.0",
- "notes": "Neu: mehrere Trainer mit eigener Sammlung.",
+ "version": "1.2.0",
+ "notes": "Neu: KI-Suche. Beschreibe ein Pok\u00e9mon, z. B. \u201egelbe Maus mit roten Backen\u201c.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 45765,
-   "hash": "c6f02ab557de0471"
+   "size": 52688,
+   "hash": "3fbaccbabb0143ce"
   },
   {
    "path": "data/dex.json",
@@ -26,6 +26,16 @@
    "path": "data/medium.json",
    "size": 30245,
    "hash": "58c8cfd669f30f1c"
+  },
+  {
+   "path": "data/search.bin",
+   "size": 5248000,
+   "hash": "c411b95bb0297cf3"
+  },
+  {
+   "path": "data/search.json",
+   "size": 645059,
+   "hash": "25778ede50aaba5b"
   },
   {
    "path": "data/sheet0.png",
@@ -73,6 +83,11 @@
    "hash": "46e229f14332f355"
   },
   {
+   "path": "data/vocab.json",
+   "size": 287384,
+   "hash": "8396eba4df98e214"
+  },
+  {
    "path": "icons/icon-192.png",
    "size": 1374,
    "hash": "98bb1c01b1c92f7e"
@@ -88,14 +103,19 @@
    "hash": "c35f47d45b9546da"
   },
   {
+   "path": "model/text.onnx",
+   "size": 68881509,
+   "hash": "432bdbb4eef219b5"
+  },
+  {
    "path": "model/vision.onnx",
    "size": 87461602,
    "hash": "44eece4fe5fe4e03"
   },
   {
    "path": "style.css",
-   "size": 17696,
-   "hash": "5bcdf5bb890ce781"
+   "size": 18375,
+   "hash": "81a7ec73af68bf3a"
   },
   {
    "path": "vendor/ort-wasm-simd-threaded.mjs",

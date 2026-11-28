@@ -5,7 +5,7 @@ Ein inoffizielles Pokémon-Fanlexikon fürs Handy. Es läuft **komplett offline*
 ## Auf dem Handy installieren
 
 1. Öffne den Link zur App im Browser (Android: Chrome, iPhone: Safari).
-2. Tippe auf **„Jetzt herunterladen“**. Die App lädt einmalig etwa 105 MB, am besten im WLAN.
+2. Tippe auf **„Jetzt herunterladen“**. Die App lädt einmalig etwa 175 MB, am besten im WLAN.
 3. Lege die App auf den Startbildschirm:
    - **Android (Chrome):** Menü ⋮ → „App installieren“ oder „Zum Startbildschirm hinzufügen“
    - **iPhone (Safari):** Teilen-Knopf → „Zum Home-Bildschirm“
@@ -14,6 +14,10 @@ Ein inoffizielles Pokémon-Fanlexikon fürs Handy. Es läuft **komplett offline*
 ## So funktioniert die Erkennung
 
 Die App enthält das Bilderkennungsmodell CLIP (ViT-B/16, quantisiert, rund 85 MB). Es läuft direkt im Browser über ONNX Runtime Web. Für jedes Pokémon sind Vergleichswerte aus mehreren Bildern und aus seinem Namen gespeichert. Dein Foto wird damit verglichen, und die App schlägt die drei ähnlichsten Pokémon vor. Du tippst auf das richtige. Fotos und Funde bleiben auf dem Handy (IndexedDB).
+
+## KI-Suche
+
+Im Suchfeld kann man Pokémon beschreiben, z. B. „gelbe Maus mit roten Backen“. Dafür läuft ein deutschsprachiges Textmodell (clip-ViT-B-32-multilingual-v1, auf deutschen Wortschatz gekürzt, quantisiert, rund 67 MB) lokal. Es vergleicht die Beschreibung mit Bildern und den deutschen Pokédex-Texten. Dazu kommt eine Stichwortsuche über Farbe, Typ, Kategorie und Beschreibungen.
 
 ## Updates veröffentlichen
 

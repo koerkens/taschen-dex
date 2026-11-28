@@ -236,6 +236,88 @@ function guessMedium(embs){
   return bestK;
 }
 
+/* ================= KI-Beschreibungssuche (Deutsch, lokal) ================= */
+const ks = {sess: null, loading: null, vocab: null, ref: null, d: null, tf: null, dl: null, df: null, avgdl: 0, voc: null};
+function isPunct(ch){ const c = ch.codePointAt(0); return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126) || /\p{P}/u.test(ch); }
+function bertTokenize(text){
+  text = text.replace(/[\u0000�]/g, "").replace(/[\t\n\r]/g, " ").replace(/[\p{Cc}\p{Cf}]/gu, "");
+  const words = [];
+  for (const chunk of text.split(/\s+/)) { if (!chunk) continue; let cur = "";
+    for (const ch of chunk) { if (isPunct(ch)) { if (cur) words.push(cur); words.push(ch); cur = ""; } else cur += ch; }
+    if (cur) words.push(cur); }
+  const V = ks.vocab, ids = [V.get("[CLS]")], unk = V.get("[UNK]");
+  for (const w of words) {
+    const chars = [...w]; if (chars.length > 100) { ids.push(unk); continue; }
+    const sub = []; let start = 0, bad = false;
+    while (start < chars.length) {
+      let end = chars.length, hit = null;
+      while (start < end) { let s = chars.slice(start, end).join(""); if (start > 0) s = "##" + s; if (V.has(s)) { hit = V.get(s); break; } end--; }
+      if (hit === null) { bad = true; break; } sub.push(hit); start = end;
+    }
+    if (bad) ids.push(unk); else ids.push(...sub);
+  }
+  return ids.slice(0, 127).concat([3]); // [CLS]=2, [SEP]=3 im gekürzten Wortschatz
+}
+function normW(w){
+  w = w.toLowerCase().replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u").replace(/ß/g, "ss");
+  for (const suf of ["ern","en","er","es","em","e","n","s"]) if (w.endsWith(suf) && w.length - suf.length >= 3) return w.slice(0, -suf.length);
+  return w;
+}
+function loadKS(){
+  if (ks.loading) return ks.loading;
+  ks.loading = (async () => {
+    ort.env.wasm.wasmPaths = new URL("vendor/", location.href).href; ort.env.wasm.numThreads = 1;
+    const get = (u, t) => fetch(u).then(r => { if (!r.ok) throw 0; return r[t](); });
+    const [model, vocab, ref, d] = await Promise.all([get("model/text.onnx", "arrayBuffer"), get("data/vocab.json", "json"), get("data/search.bin", "arrayBuffer"), get("data/search.json", "json")]);
+    ks.vocab = new Map(vocab.map((t, i) => [t, i])); ks.ref = f16(ref); ks.d = d;
+    ks.stop = new Set(d.stop); ks.tf = []; ks.dl = []; ks.df = new Map();
+    for (const doc of d.docs) { const m = new Map(), ws = doc.split(" "); for (const w of ws) m.set(w, (m.get(w) || 0) + 1);
+      ks.tf.push(m); ks.dl.push(ws.length); for (const w of m.keys()) ks.df.set(w, (ks.df.get(w) || 0) + 1); }
+    ks.avgdl = ks.dl.reduce((a, b) => a + b, 0) / ks.dl.length; ks.voc = [...ks.df.keys()];
+    ks.sess = await ort.InferenceSession.create(new Uint8Array(model), {executionProviders: ["wasm"]});
+  })();
+  ks.loading.catch(() => { ks.loading = null; });
+  return ks.loading;
+}
+function qTerms(q){
+  const out = [];
+  for (const w of q.toLowerCase().match(/[a-zäöüß]+/g) || []) { if (ks.stop.has(w)) continue; out.push(normW(w)); if (ks.d.syn[w]) out.push(normW(ks.d.syn[w])); }
+  return out;
+}
+function bm25(terms){
+  const N = ks.tf.length, s = new Float32Array(N), ex = new Map(), df = ks.df;
+  const put = (w, x) => ex.set(w, Math.max(ex.get(w) || 0, x));
+  for (const w of terms) {
+    if (df.has(w)) put(w, 1);
+    if (w.length >= 3) for (const v of ks.voc) if (v !== w && (v.startsWith(w) || (w.length >= 4 && v.includes(w)))) put(v, 0.6);
+    if (!df.has(w)) for (let k = 3; k < w.length - 2; k++) { const a = w.slice(0, k), b = normW(w.slice(k)); if (df.has(a) && df.has(b)) { put(a, 0.8); put(b, 0.8); } }
+  }
+  for (const [w, wt] of ex) {
+    const n = df.get(w); if (!n) continue; const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+    for (let i = 0; i < N; i++) { const f = ks.tf[i].get(w); if (f) s[i] += wt * idf * f * 2.2 / (f + 1.2 * (0.25 + 0.75 * ks.dl[i] / ks.avgdl)); }
+  }
+  return s;
+}
+function zs(a){ let m = 0; for (const v of a) m += v; m /= a.length; let s = 0; for (const v of a) s += (v - m) ** 2; s = Math.sqrt(s / a.length) + 1e-9; return Float32Array.from(a, v => (v - m) / s); }
+async function describeSearch(q){
+  await loadKS();
+  const text = q.trim().split(/\s+/).map(w => w[0].toUpperCase() + w.slice(1)).join(" ");
+  const ids = bertTokenize(text), L = ids.length;
+  const r = await ks.sess.run({input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, L]), attention_mask: new ort.Tensor("int64", new BigInt64Array(L).fill(1n), [1, L])});
+  const e = r.text_embeds.data, N = 1025, K = 5, img = new Float32Array(N), fl = new Float32Array(N), ge = new Float32Array(N);
+  for (let i = 0; i < N; i++) { let best = -9;
+    for (let k = 0; k < K; k++) { let d = 0; const o = (i*K + k) * 512; for (let j = 0; j < 512; j++) d += e[j] * ks.ref[o + j]; if (k < 3) { if (d > best) best = d; } else if (k === 3) fl[i] = d; else ge[i] = d; }
+    img[i] = best; }
+  const terms = qTerms(q), tset = new Set(terms), W = ks.d.w;
+  const zi = zs(img), zf = zs(fl), zg = zs(ge), zb = zs(bm25(terms));
+  const out = [];
+  for (let i = 0; i < N; i++) {
+    const col = tset.has(ks.d.color[i]) ? 1 : 0, ty = ks.d.types[i].some(t => tset.has(t)) ? 1 : 0;
+    out.push({n: i + 1, s: W.img*zi[i] + W.fl*zf[i] + W.ge*zg[i] + W.bm*zb[i] + W.col*col + W.ty*ty});
+  }
+  return out.sort((a, b) => b.s - a.s).slice(0, 8);
+}
+
 /* ================= Ansichten ================= */
 function viewDex(){
   const opts = GENR.map((g,i) => `<option value="${i+1}" ${ui.gen==String(i+1)?"selected":""}>Gen ${i+1} · ${GENNAME[i]}</option>`).join("");
@@ -243,14 +325,35 @@ function viewDex(){
   return `
   <div class="tools">
     <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input id="q" type="search" placeholder="Name oder Nummer suchen" value="${esc(ui.q)}" aria-label="Suchen" autocomplete="off"></label>
+      <input id="q" type="search" placeholder="Name, Nummer oder beschreiben …" value="${esc(ui.q)}" aria-label="Suchen" autocomplete="off" enterkeyhint="search"></label>
     <select id="gen" aria-label="Generation"><option value="0">Alle Generationen</option>${opts}</select>
     <select id="type" aria-label="Typ"><option value="">Alle Typen</option>${topts}</select>
     <div class="seg" role="group" aria-label="Anzeigen">
       ${[["all","Alle"],["got","Entdeckt"],["miss","Fehlend"]].map(([k,l]) => `<button type="button" data-show="${k}" aria-pressed="${ui.show===k}">${l}</button>`).join("")}
     </div>
   </div>
+  <div class="ki" id="ki" hidden></div>
   <div class="grid" id="grid"></div>`;
+}
+let kiTimer = 0, kiSeq = 0;
+function kiSearch(){
+  clearTimeout(kiTimer);
+  const box = $("#ki"); if (!box) return;
+  const q = ui.q.trim(), words = q.split(/\s+/).filter(Boolean);
+  const nameHits = q && D.some(m => matches(m, q.toLowerCase()));
+  // KI nur bei Beschreibungen: mehrere Wörter, oder ein Wort ohne Namenstreffer
+  if (!q || /^\d+$/.test(q) || q.length < 3 || (words.length < 2 && nameHits) || !off.current) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = `<div class="ki-h"><span class="ki-badge">KI</span> Meinst du vielleicht …</div><p class="ki-wait">${ks.sess ? "Suche …" : "Die KI-Suche startet …"}</p>`;
+  const seq = ++kiSeq;
+  kiTimer = setTimeout(async () => {
+    try {
+      const res = await describeSearch(q); if (seq !== kiSeq || !$("#ki")) return;
+      $("#ki").innerHTML = `<div class="ki-h"><span class="ki-badge">KI</span> Meinst du vielleicht …</div>
+        <div class="ki-row">${res.map(x => { const m = D[x.n-1], got = !!found[x.n];
+          return `<a class="card ${got?"got":""}" href="#mon-${x.n}"><span class="no">Nr. ${pad(x.n)}</span>${got?`<span class="badge">${check}</span>`:""}${spr(x.n)}<span class="nm">${esc(m.de)}</span></a>`; }).join("")}</div>`;
+    } catch { if (seq === kiSeq && $("#ki")) $("#ki").hidden = true; }
+  }, 450);
 }
 function matches(m, q){
   if (!q) return true;
@@ -265,11 +368,13 @@ function fillGrid(){
     const got = !!found[m.n];
     return `<a class="card ${got?"got":""}" href="#mon-${m.n}"><span class="no">Nr. ${pad(m.n)}</span>${got?`<span class="badge" title="Entdeckt">${check}</span>`:""}
       ${spr(m.n)}<span class="nm">${esc(m.de)}</span>${tyChips(m.t)}</a>`;
-  }).join("") : `<p class="empty" style="grid-column:1/-1">Keine Treffer. Ändere die Suche oder die Filter.</p>`;
+  }).join("") : (q.length >= 3 && off.current && !/^\d+$/.test(q) ? "" : `<p class="empty" style="grid-column:1/-1">Keine Treffer. Ändere die Suche oder die Filter.</p>`);
 }
 function bindDex(){
   fillGrid();
-  $("#q").addEventListener("input", e => { ui.q = e.target.value; saveUi(); fillGrid(); });
+  $("#q").addEventListener("input", e => { ui.q = e.target.value; saveUi(); fillGrid(); kiSearch(); });
+  $("#q").addEventListener("focus", () => { if (off.current && !ks.sess) loadKS().catch(() => {}); }, {once: true});
+  kiSearch();
   $("#gen").addEventListener("change", e => { ui.gen = e.target.value; saveUi(); fillGrid(); });
   $("#type").addEventListener("change", e => { ui.type = e.target.value; saveUi(); fillGrid(); });
   document.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () => {
