@@ -1,6 +1,6 @@
 {
- "version": "1.3.0",
- "notes": "Neu: Der Professor erkl\u00e4rt jedes Pok\u00e9mon.",
+ "version": "1.3.1",
+ "notes": "Reparatur: App bleibt beim Start nicht mehr h\u00e4ngen.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 60714,
-   "hash": "69b98d69b588b917"
+   "size": 61519,
+   "hash": "c053c4668a4ecb2a"
   },
   {
    "path": "data/dex.json",

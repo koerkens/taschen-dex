@@ -52,7 +52,9 @@ const store = {
       if (e.oldVersion < 1) { db.createObjectStore("found", {keyPath: "n"}); db.createObjectStore("meta"); }
       if (e.oldVersion < 2) { db.createObjectStore("trainers", {keyPath: "id"}); db.createObjectStore("finds", {keyPath: ["t", "n"]}).createIndex("t", "t"); }
     };
-    r.onsuccess = () => { this.db = r.result; res(); };
+    r.onblocked = () => { const v = $("#view"); if (v && !D) v.innerHTML = `<div class="box" style="margin-top:12px"><b>Die App ist noch ein zweites Mal geöffnet.</b>
+      <p style="margin:6px 0 0;color:var(--muted)">Für das Update muss die andere Fassung geschlossen werden. Schließe alle Browser-Tabs mit dem Taschen-Dex und die App selbst (in der Übersicht der offenen Apps wegwischen). Öffne die App dann neu.</p></div>`; };
+    r.onsuccess = () => { this.db = r.result; this.db.onversionchange = () => { this.db.close(); location.reload(); }; res(); };
     r.onerror = () => rej(r.error);
   }); },
   tx(name, mode, fn){ return new Promise((res, rej) => {
@@ -105,7 +107,8 @@ const off = {
     return r ? r.json() : null;
   },
   async remoteManifest(){
-    const r = await fetch("files.json?dl=" + Date.now(), {cache: "no-store"});
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch("files.json?dl=" + Date.now(), {cache: "no-store", signal: ctl.signal}).finally(() => clearTimeout(tm));
     if (!r.ok) throw new Error("http " + r.status);
     return r.json();
   },
@@ -853,7 +856,9 @@ addEventListener("hashchange", render);
 
 /* ================= Start ================= */
 (async () => {
-  if ("serviceWorker" in navigator) { try { await navigator.serviceWorker.register("sw.js"); } catch {} }
+  // Nichts beim Start darf die App blockieren: Service Worker und Netz laufen nebenher.
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  const dex = fetch("data/dex.json").then(r => r.json());
   try {
     await store.open(); trainers = (await store.trainers()).sort((a, b) => a.created - b.created);
     let id = null; try { id = localStorage.getItem("tdex-trainer"); } catch {}
@@ -862,10 +867,11 @@ addEventListener("hashchange", render);
     if (id) await switchTrainer(id);
   } catch { toast("Lokaler Speicher nicht verfügbar. Funde werden nicht gespeichert."); }
   updatePill();
-  off.current = await off.localManifest().catch(() => null);
-  if (!off.current) { try { off.manifest = await off.remoteManifest(); } catch {} }
-  renderSetup();
-  try { const j = await (await fetch("data/dex.json")).json(); D = j.mons; TYPES = j.types; render(); }
+  try { const j = await dex; D = j.mons; TYPES = j.types; render(); }
   catch { $("#view").innerHTML = `<p class="empty">Die Pokémon-Daten konnten nicht geladen werden. Verbinde dich einmal mit dem Internet und öffne die App neu.</p>`; }
+  off.current = await off.localManifest().catch(() => null);
+  renderSetup();
+  if (!off.current) { try { off.manifest = await off.remoteManifest(); renderSetup(); } catch {} }
+  if (location.hash === "#sammlung") render();
 })();
 })();
