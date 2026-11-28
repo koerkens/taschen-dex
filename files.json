@@ -1,6 +1,6 @@
 {
- "version": "1.4.2",
- "notes": "Professor klingt \u00e4lter (einstellbar: Alter normal / alt / sehr alt).",
+ "version": "1.4.3",
+ "notes": "Professor klingt erfahrener: ruhig, tief und warm.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 72630,
-   "hash": "e54c7f63f1319674"
+   "size": 72882,
+   "hash": "64eafddf43168bc0"
   },
   {
    "path": "data/dex.json",

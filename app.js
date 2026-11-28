@@ -395,12 +395,14 @@ const OWN_LS = {ruhig: 1.0, normal: 0.85, schnell: 0.74}, OWN_RATE = {normal: 1.
 // Altersklang: tiefer und langsamer abspielen, leichtes Zittern (Vibrato + Tremolo), weicherer Klang
 const OWN_AGE = {
   normal:     {rate: 1.0,  vib: 0,  trem: 0,    lp: 0,    pause: 0.15},
+  erfahren:   {rate: 0.93, vib: 0,  trem: 0,    lp: 6500, warm: 5, pause: 0.32},
   alt:        {rate: 0.94, vib: 14, trem: 0.06, lp: 4800, pause: 0.25},
   "sehr alt": {rate: 0.9,  vib: 24, trem: 0.1,  lp: 3800, pause: 0.35}
 };
 function ageChain(ctx, cfg){
   // gemeinsame Effektkette für alle Stücke einer Erklärung
   let input = ctx.destination;
+  if (cfg.warm) { const w = ctx.createBiquadFilter(); w.type = "lowshelf"; w.frequency.value = 220; w.gain.value = cfg.warm; w.connect(input); input = w; }
   if (cfg.lp) { const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = cfg.lp; f.Q.value = 0.5; f.connect(input); input = f; }
   if (cfg.trem) {
     const g = ctx.createGain(); g.gain.value = 1 - cfg.trem; g.connect(input);
@@ -456,7 +458,7 @@ async function ownSpeak(chunks, onLine, onEnd){
   const tok = prof.token;
   if (!own.ctx || own.ctx.state === "closed") own.ctx = new (window.AudioContext || window.webkitAudioContext)();
   const ctx = own.ctx; ctx.resume().catch(() => {});
-  const age = OWN_AGE[profPref("age", "alt")] ?? OWN_AGE.alt;
+  const age = OWN_AGE[profPref("age", "erfahren")] ?? OWN_AGE.erfahren;
   const rate = (OWN_RATE[profPref("pitch", "tief")] ?? 0.9) * age.rate, ls = OWN_LS[profPref("rate", "normal")] ?? 0.85;
   own.lfos = own.lfos || []; const chain = ageChain(ctx, age);
   own.sources = []; let t = 0;
@@ -671,7 +673,7 @@ function viewStats(){
     <div class="line"><span>Tempo und Stimmlage</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><select id="selRate" aria-label="Tempo">${Object.keys(PROF_RATE).map(k => `<option ${profPref("rate","normal")===k?"selected":""}>${k}</option>`).join("")}</select>
       <select id="selPitch" aria-label="Stimmlage">${Object.keys(PROF_PITCH).map(k => `<option ${profPref("pitch","tief")===k?"selected":""}>${k}</option>`).join("")}</select>
-      <select id="selAge" aria-label="Alter der Stimme">${Object.keys(OWN_AGE).map(k => `<option value="${k}" ${profPref("age","alt")===k?"selected":""}>Alter: ${k}</option>`).join("")}</select></span></div>
+      <select id="selAge" aria-label="Klang der Stimme">${Object.keys(OWN_AGE).map(k => `<option value="${k}" ${profPref("age","erfahren")===k?"selected":""}>Klang: ${k}</option>`).join("")}</select></span></div>
     <p class="prof-note" id="sysNote" style="margin:0">Du hörst eine Frauenstimme? Dann stell im Handy eine männliche deutsche Stimme ein. Samsung: Einstellungen → Allgemeine Verwaltung → Text-zu-Sprache → beim bevorzugten Modul auf das Zahnrad → Deutsch → männliche Stimme wählen. Andere Android-Handys: Einstellungen → Bedienungshilfen → Text-in-Sprache. Danach die App einmal schließen und neu öffnen.</p>
     <div class="line"><span>Alle Trainer und Funde sichern oder auf ein neues Handy übertragen</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" id="bExport">Sicherung speichern</button><button class="btn small" id="bImport">Sicherung laden</button></span></div>
