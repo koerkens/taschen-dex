@@ -382,6 +382,14 @@ function pickVoice(){
   const male = /(male|männ|mann|markus|yannick|martin|stefan|helmut|hans|viktor|conrad|killian|florian|jonas|deb|deg|-x-.*#male)/i;
   return vs.find(v => male.test(v.name) && v.localService) || vs.find(v => male.test(v.name)) || vs.find(v => v.localService) || vs[0];
 }
+const PROF_RATE = {ruhig: 0.95, normal: 1.1, schnell: 1.25}, PROF_PITCH = {normal: 1.0, tief: 0.8, "sehr tief": 0.65};
+function profPref(k, def){ try { return localStorage.getItem("tdex-" + k) || def; } catch { return def; } }
+// Sätze zu größeren Stücken bündeln: weniger Pausen, flüssigeres Sprechen
+function chunkLines(lines, max = 260){
+  const out = []; let cur = "";
+  for (const l of lines) { if (cur && (cur + " " + l).length > max) { out.push(cur); cur = l; } else cur = cur ? cur + " " + l : l; }
+  if (cur) out.push(cur); return out;
+}
 function profStop(){ prof.token++; prof.speaking = false; try { synth?.cancel(); } catch {} const b = $("#bProf"); if (b) b.classList.remove("on"); }
 function profSpeak(lines, onLine, onEnd){
   profStop(); if (!synth) { onEnd?.("nosynth"); return; }
@@ -390,7 +398,7 @@ function profSpeak(lines, onLine, onEnd){
     if (tok !== prof.token) return;
     if (i >= lines.length) { prof.speaking = false; onEnd?.(); return; }
     const u = new SpeechSynthesisUtterance(lines[i]); u.lang = v?.lang || "de-DE"; if (v) u.voice = v;
-    u.pitch = 0.8; u.rate = 0.92;
+    u.pitch = PROF_PITCH[profPref("pitch", "tief")] ?? 0.8; u.rate = PROF_RATE[profPref("rate", "normal")] ?? 1.1;
     const k = i; u.onstart = () => tok === prof.token && onLine?.(k);
     u.onend = () => { i++; next(); }; u.onerror = () => { i++; next(); };
     synth.speak(u);
@@ -401,7 +409,7 @@ function bindProf(n){
   const b = $("#bProf"), box = $("#profBox"); if (!b) return;
   b.onclick = () => {
     if (prof.speaking) { profStop(); box.hidden = true; return; }
-    const lines = profScript(n); loadVoices();
+    const lines = chunkLines(profScript(n)); loadVoices();
     box.hidden = false;
     box.innerHTML = `<div class="prof-av">${PROF_SVG}</div><div class="prof-bubble"><div class="eyebrow">Der Professor erklärt</div>
       <p>${lines.map((l, i) => `<span data-l="${i}">${esc(l)}</span>`).join(" ")}</p>
@@ -561,6 +569,10 @@ function viewStats(){
     <div id="updMsg" style="color:var(--muted);font-size:14px"></div>
     <div class="line"><label for="selVoice">Stimme des Professors</label>
       <span style="display:flex;gap:6px;flex-wrap:wrap;min-width:0"><select id="selVoice" style="max-width:220px"></select><button class="btn small" id="bVoiceTest">Probe hören</button></span></div>
+    <div class="line"><span>Tempo und Stimmlage</span>
+      <span style="display:flex;gap:6px;flex-wrap:wrap"><select id="selRate" aria-label="Tempo">${Object.keys(PROF_RATE).map(k => `<option ${profPref("rate","normal")===k?"selected":""}>${k}</option>`).join("")}</select>
+      <select id="selPitch" aria-label="Stimmlage">${Object.keys(PROF_PITCH).map(k => `<option ${profPref("pitch","tief")===k?"selected":""}>${k}</option>`).join("")}</select></span></div>
+    <p class="prof-note" style="margin:0">Du hörst eine Frauenstimme? Dann stell im Handy eine männliche deutsche Stimme ein. Samsung: Einstellungen → Allgemeine Verwaltung → Text-zu-Sprache → beim bevorzugten Modul auf das Zahnrad → Deutsch → männliche Stimme wählen. Andere Android-Handys: Einstellungen → Bedienungshilfen → Text-in-Sprache. Danach die App einmal schließen und neu öffnen.</p>
     <div class="line"><span>Alle Trainer und Funde sichern oder auf ein neues Handy übertragen</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" id="bExport">Sicherung speichern</button><button class="btn small" id="bImport">Sicherung laden</button></span></div>
     <input type="file" id="inImport" accept="application/json,.json" hidden>
@@ -584,6 +596,8 @@ function bindStats(){
   };
   fillVoices(); synth?.addEventListener?.("voiceschanged", fillVoices);
   sv.onchange = () => { try { localStorage.setItem("tdex-voice", sv.value); } catch {} };
+  $("#selRate").onchange = e => { try { localStorage.setItem("tdex-rate", e.target.value); } catch {} };
+  $("#selPitch").onchange = e => { try { localStorage.setItem("tdex-pitch", e.target.value); } catch {} };
   $("#bVoiceTest").onclick = () => profSpeak([`Hallo ${activeTrainer()?.name || ""}! Ich bin der Professor. Ich erkläre dir alle Pokémon.`]);
   const msg = $("#updMsg");
   $("#bUpd").onclick = async () => {

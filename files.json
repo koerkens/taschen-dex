@@ -1,6 +1,6 @@
 {
- "version": "1.3.1",
- "notes": "Reparatur: App bleibt beim Start nicht mehr h\u00e4ngen.",
+ "version": "1.3.2",
+ "notes": "Professor spricht schneller und fl\u00fcssiger, Tempo und Stimmlage einstellbar.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 61519,
-   "hash": "c053c4668a4ecb2a"
+   "size": 63258,
+   "hash": "b4328d8ba98dfb7f"
   },
   {
    "path": "data/dex.json",
