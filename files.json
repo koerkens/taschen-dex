@@ -1,0 +1,116 @@
+{
+ "version": "1.0.0",
+ "notes": "Erste Version",
+ "files": [
+  {
+   "path": "index.html",
+   "size": 2253,
+   "hash": "3e6ed30426fe6e66"
+  },
+  {
+   "path": "app.js",
+   "size": 35929,
+   "hash": "687f8bbbe5b30156"
+  },
+  {
+   "path": "data/dex.json",
+   "size": 417980,
+   "hash": "bdf6b9ff7f0cbeb2"
+  },
+  {
+   "path": "data/emb.bin",
+   "size": 7347200,
+   "hash": "816ccb248bd54751"
+  },
+  {
+   "path": "data/medium.json",
+   "size": 30245,
+   "hash": "58c8cfd669f30f1c"
+  },
+  {
+   "path": "data/sheet0.png",
+   "size": 256017,
+   "hash": "a5bc1bb94082a644"
+  },
+  {
+   "path": "data/sheet1.png",
+   "size": 229997,
+   "hash": "2c56b69824427954"
+  },
+  {
+   "path": "data/sheet2.png",
+   "size": 248665,
+   "hash": "a0318e555ae9d4fe"
+  },
+  {
+   "path": "data/sheet3.png",
+   "size": 255545,
+   "hash": "8890d9178bb2e8e5"
+  },
+  {
+   "path": "data/sheet4.png",
+   "size": 249803,
+   "hash": "d76e7fd56d7e05f3"
+  },
+  {
+   "path": "data/sheet5.png",
+   "size": 282243,
+   "hash": "7d32c1538d46f2f3"
+  },
+  {
+   "path": "data/sheet6.png",
+   "size": 323349,
+   "hash": "0d0d311aeac27f1d"
+  },
+  {
+   "path": "data/sheet7.png",
+   "size": 316326,
+   "hash": "3f11438073682d0e"
+  },
+  {
+   "path": "data/sheet8.png",
+   "size": 7071,
+   "hash": "46e229f14332f355"
+  },
+  {
+   "path": "icons/icon-192.png",
+   "size": 1374,
+   "hash": "98bb1c01b1c92f7e"
+  },
+  {
+   "path": "icons/icon-512.png",
+   "size": 3792,
+   "hash": "f17d9bc6526def68"
+  },
+  {
+   "path": "manifest.webmanifest",
+   "size": 525,
+   "hash": "c35f47d45b9546da"
+  },
+  {
+   "path": "model/vision.onnx",
+   "size": 87461602,
+   "hash": "44eece4fe5fe4e03"
+  },
+  {
+   "path": "style.css",
+   "size": 15072,
+   "hash": "29d1dc5f26952a37"
+  },
+  {
+   "path": "vendor/ort-wasm-simd-threaded.mjs",
+   "size": 24618,
+   "hash": "745eb7c0ce6f18a6"
+  },
+  {
+   "path": "vendor/ort-wasm-simd-threaded.wasm",
+   "size": 11246032,
+   "hash": "207d02be4591c156"
+  },
+  {
+   "path": "vendor/ort.wasm.min.js",
+   "size": 49026,
+   "hash": "e66568724f8848e5"
+  }
+ ]
+}

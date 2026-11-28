@@ -1,0 +1,516 @@
+/* Taschen-Dex – läuft komplett lokal. Internet nur für die Erstinstallation und Updates. */
+(() => {
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pad = n => String(n).padStart(4, "0");
+const TC = {normal:"#9a9a78",fire:"#e5762f",water:"#4f86e8",grass:"#5ea544",electric:"#d8b21c",ice:"#5cbcc0",fighting:"#b8352d",poison:"#9142a0",ground:"#c9a050",flying:"#8b7fd8",psychic:"#e8507a",bug:"#94a524",rock:"#a99038",ghost:"#6a5596",dragon:"#6a3ef0",dark:"#5e4b40",steel:"#8a8aa6",fairy:"#d77fa8"};
+const STATN = ["KP","Angriff","Verteidigung","Sp.-Angriff","Sp.-Verteid.","Initiative"];
+const GENR = [[1,151],[152,251],[252,386],[387,493],[494,649],[650,721],[722,809],[810,905],[906,1025]];
+const GENNAME = ["Kanto","Johto","Hoenn","Sinnoh","Einall","Kalos","Alola","Galar","Paldea"];
+const MED = {plush:"Stofftier",game:"Videospiel",anime:"Serie / Film",card:"Sammelkarte",figure:"Figur",drawing:"Zeichnung",other:"Sonstiges"};
+const MEDKEYS = Object.keys(MED);
+
+let D = null, TYPES = {};
+let found = {};
+const ui = {q:"", gen:"0", type:"", show:"all"};
+try { Object.assign(ui, JSON.parse(localStorage.getItem("tdex-ui") || "{}")); } catch {}
+const saveUi = () => { try { localStorage.setItem("tdex-ui", JSON.stringify(ui)); } catch {} };
+
+const spr = (n, cls = "") => {
+  const i = n - 1, sheet = Math.floor(i / 128), j = i % 128, c = j % 16, r = Math.floor(j / 16);
+  return `<div class="spr ${cls}" style="background-image:url(data/sheet${sheet}.png);background-position:${c/15*100}% ${r/7*100}%"></div>`;
+};
+const tyChips = t => `<div class="types">${t.map(x => `<span class="ty" style="--tc:${TC[x]}">${esc(TYPES[x]||x)}</span>`).join("")}</div>`;
+const check = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+const fmtDate = t => new Date(t).toLocaleDateString("de-DE", {day:"numeric", month:"long", year:"numeric"});
+const fmtMB = b => (b / 1048576).toLocaleString("de-DE", {maximumFractionDigits: 0}) + " MB";
+function toast(msg){ const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2800); }
+function updatePill(){ $("#pillN").textContent = Object.keys(found).length; }
+
+/* ================= Lokaler Speicher (IndexedDB) ================= */
+const store = {
+  db: null,
+  open(){ return new Promise((res, rej) => {
+    const r = indexedDB.open("taschen-dex", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("found", {keyPath: "n"}); r.result.createObjectStore("meta"); };
+    r.onsuccess = () => { this.db = r.result; res(); };
+    r.onerror = () => rej(r.error);
+  }); },
+  tx(name, mode, fn){ return new Promise((res, rej) => {
+    const t = this.db.transaction(name, mode), s = t.objectStore(name), out = fn(s);
+    t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error);
+  }); },
+  all(){ return this.tx("found", "readonly", s => s.getAll()); },
+  put(rec){ return this.tx("found", "readwrite", s => s.put(rec)); },
+  del(n){ return this.tx("found", "readwrite", s => s.delete(n)); },
+  clear(){ return this.tx("found", "readwrite", s => s.clear()); }
+};
+async function saveFound(rec){ found[rec.n] = rec; updatePill(); try { await store.put(rec); } catch { toast("Speichern fehlgeschlagen. Ist der Speicher voll?"); } }
+async function removeFound(n){ delete found[n]; updatePill(); try { await store.del(n); } catch {} }
+
+/* ================= Offline-Installation & Updates ================= */
+const off = {
+  manifest: null, current: null, busy: false, progress: 0, msg: "",
+  async currentName(){ try { const m = await caches.open("tdex-meta"); const r = await m.match("current"); return r ? await r.text() : null; } catch { return null; } },
+  async localManifest(){
+    const name = await this.currentName(); if (!name) return null;
+    const c = await caches.open(name); const r = await c.match(new URL("files.json", location.href).href);
+    return r ? r.json() : null;
+  },
+  async remoteManifest(){
+    const r = await fetch("files.json?dl=" + Date.now(), {cache: "no-store"});
+    if (!r.ok) throw new Error("http " + r.status);
+    return r.json();
+  },
+  async install(man, onProg){
+    const name = "tdex-" + man.version, oldName = await this.currentName();
+    const c = await caches.open(name), old = oldName ? await caches.open(oldName) : null;
+    const oldMan = old ? await (await old.match(new URL("files.json", location.href).href))?.json().catch(() => null) : null;
+    const oldHash = {}; (oldMan?.files || []).forEach(f => oldHash[f.path] = f.hash);
+    const total = man.files.reduce((a, f) => a + f.size, 0); let done = 0;
+    for (const f of man.files) {
+      const key = new URL(f.path, location.href).href;
+      if (await c.match(key)) { done += f.size; onProg(done / total); continue; }
+      if (old && oldHash[f.path] === f.hash) { const r = await old.match(key); if (r) { await c.put(key, r); done += f.size; onProg(done / total); continue; } }
+      const r = await fetch(f.path + "?dl=" + man.version, {cache: "no-store"});
+      if (!r.ok || !r.body) throw new Error("Datei fehlt: " + f.path);
+      const rd = r.body.getReader(), chunks = []; let got = 0;
+      for (;;) { const {done: d, value} = await rd.read(); if (d) break; chunks.push(value); got += value.length; onProg((done + Math.min(got, f.size)) / total); }
+      await c.put(key, new Response(new Blob(chunks), {headers: {"Content-Type": r.headers.get("Content-Type") || "application/octet-stream"}}));
+      done += f.size;
+    }
+    await c.put(new URL("./", location.href).href, await c.match(new URL("index.html", location.href).href));
+    await c.put(new URL("files.json", location.href).href, new Response(JSON.stringify(man), {headers: {"Content-Type": "application/json"}}));
+    const meta = await caches.open("tdex-meta"); await meta.put("current", new Response(name));
+    for (const k of await caches.keys()) if (k.startsWith("tdex-") && k !== name && k !== "tdex-meta") await caches.delete(k);
+    try { await navigator.storage?.persist?.(); } catch {}
+    this.current = man;
+  }
+};
+
+function renderSetup(){
+  const el = $("#setup");
+  if (off.current && !off.busy) { el.hidden = true; return; }
+  el.hidden = false;
+  if (off.busy) {
+    el.innerHTML = `<div class="setup"><b>Lade App für den Offline-Betrieb …</b><div class="prog"><i id="progBar" style="width:${off.progress*100}%"></i></div>
+      <div class="eyebrow" id="progTxt">${Math.round(off.progress*100)} %</div></div>`;
+    return;
+  }
+  const size = off.manifest ? fmtMB(off.manifest.files.reduce((a, f) => a + f.size, 0)) : "ca. 105 MB";
+  el.innerHTML = `<div class="setup"><b>Einmal einrichten, dann läuft alles ohne Internet</b>
+    <span style="color:var(--muted)">Die App lädt einmalig ${size} herunter (Pokémon-Daten und die Erkennungs-KI). Am besten im WLAN.</span>
+    ${off.msg ? `<span style="color:var(--accent)">${esc(off.msg)}</span>` : ""}
+    <div class="row"><button class="btn primary" id="bInstall">Jetzt herunterladen</button></div></div>`;
+  $("#bInstall").onclick = () => runInstall();
+}
+async function runInstall(man){
+  off.busy = true; off.progress = 0; off.msg = ""; renderSetup();
+  try {
+    man = man || off.manifest || await off.remoteManifest();
+    await off.install(man, p => { off.progress = p; const b = $("#progBar"), t = $("#progTxt"); if (b) b.style.width = (p*100) + "%"; if (t) t.textContent = Math.round(p*100) + " %"; });
+    off.busy = false; renderSetup(); toast("Fertig! Die App funktioniert jetzt offline."); render();
+  } catch (e) {
+    off.busy = false; off.msg = "Download unterbrochen. Prüfe die Internetverbindung und versuch es nochmal."; renderSetup();
+  }
+}
+
+/* ================= Lokale KI (CLIP, läuft im Browser) ================= */
+const ai = { sess: null, ref: null, med: null, loading: null, N: 1025, K: 7, DIM: 512 };
+function f16(buf){
+  const u = new Uint16Array(buf), out = new Float32Array(u.length);
+  for (let i = 0; i < u.length; i++) {
+    const h = u[i], s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
+    out[i] = e === 0 ? s * m * 5.960464477539063e-8 : e === 31 ? (m ? NaN : s * Infinity) : s * (1 + m / 1024) * Math.pow(2, e - 15);
+  }
+  return out;
+}
+function loadAI(){
+  if (ai.loading) return ai.loading;
+  ai.loading = (async () => {
+    ort.env.wasm.wasmPaths = new URL("vendor/", location.href).href;
+    ort.env.wasm.numThreads = 1;
+    const [model, emb, med] = await Promise.all([
+      fetch("model/vision.onnx").then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }),
+      fetch("data/emb.bin").then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }),
+      fetch("data/medium.json").then(r => r.json())
+    ]);
+    ai.sess = await ort.InferenceSession.create(new Uint8Array(model), {executionProviders: ["wasm"], graphOptimizationLevel: "all"});
+    ai.ref = f16(emb); ai.med = med; ai.K = med.K;
+  })();
+  ai.loading.catch(() => { ai.loading = null; });
+  return ai.loading;
+}
+const MEAN = [0.48145466, 0.4578275, 0.40821073], STD = [0.26862954, 0.26130258, 0.27577711];
+// Drei Ausschnitte: ganzes Bild, mittiges Quadrat, enger Zoom – so klappt es bei nahen und fernen Fotos.
+function crops(src){
+  const w = src.videoWidth || src.naturalWidth || src.width, h = src.videoHeight || src.naturalHeight || src.height;
+  const out = [], s = Math.min(w, h), L = Math.max(w, h);
+  const make = (draw) => { const c = document.createElement("canvas"); c.width = c.height = 224; const g = c.getContext("2d", {willReadFrequently: true});
+    g.fillStyle = "#fff"; g.fillRect(0, 0, 224, 224); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high"; draw(g); return g.getImageData(0, 0, 224, 224).data; };
+  out.push(make(g => { const k = 224 / L; g.drawImage(src, (224 - w*k)/2, (224 - h*k)/2, w*k, h*k); }));
+  out.push(make(g => g.drawImage(src, (w - s)/2, (h - s)/2, s, s, 0, 0, 224, 224)));
+  const z = s * 0.7; out.push(make(g => g.drawImage(src, (w - z)/2, (h - z)/2, z, z, 0, 0, 224, 224)));
+  return out;
+}
+function toTensor(list){
+  const n = list.length, a = new Float32Array(n * 3 * 224 * 224), P = 224 * 224;
+  list.forEach((px, b) => { const o = b * 3 * P;
+    for (let i = 0; i < P; i++) for (let ch = 0; ch < 3; ch++) a[o + ch*P + i] = (px[i*4 + ch] / 255 - MEAN[ch]) / STD[ch]; });
+  return new ort.Tensor("float32", a, [n, 3, 224, 224]);
+}
+async function embed(pixList){
+  const out = [];
+  for (const px of pixList) { // einzeln, spart Speicher auf dem Handy
+    const r = await ai.sess.run({pixel_values: toTensor([px])});
+    const e = r.image_embeds.data; let nrm = 0; for (let i = 0; i < 512; i++) nrm += e[i]*e[i]; nrm = Math.sqrt(nrm);
+    out.push(Float32Array.from(e, v => v / nrm));
+  }
+  return out;
+}
+const W_TEXT = 0.25, W_IMG = 0.75; // Standardwerte; die abgestimmten Werte stehen in data/medium.json
+function rank(embs){
+  const {N, K, DIM, ref} = ai, wt = ai.med.wText ?? W_TEXT, wi = ai.med.wImg ?? W_IMG;
+  const best = new Float32Array(N).fill(-9);
+  for (const q of embs) for (let i = 0; i < N; i++) {
+    const base = i * K * DIM; let txt = 0, img = -9;
+    for (let k = 0; k < K; k++) { let d = 0; const o = base + k*DIM; for (let j = 0; j < DIM; j++) d += q[j] * ref[o + j]; if (k === 0) txt = d; else if (d > img) img = d; }
+    const s = wt * txt + wi * img;
+    if (s > best[i]) best[i] = s;
+  }
+  const idx = Array.from(best.keys()).sort((a, b) => best[b] - best[a]).slice(0, 5);
+  const T = ai.med.temp ?? 100, mx = best[idx[0]];
+  let z = 0; for (let i = 0; i < N; i++) z += Math.exp((best[i] - mx) * T);
+  return idx.map(i => ({n: i + 1, p: Math.exp((best[i] - mx) * T) / z}));
+}
+function guessMedium(embs){
+  const m = ai.med.media; let bestK = "other", bestS = -9;
+  for (const k of Object.keys(m)) { let s = 0; for (const q of embs) { let d = 0; for (let j = 0; j < 512; j++) d += q[j] * m[k][j]; s += d; } if (s > bestS) { bestS = s; bestK = k; } }
+  return bestK;
+}
+
+/* ================= Ansichten ================= */
+function viewDex(){
+  const opts = GENR.map((g,i) => `<option value="${i+1}" ${ui.gen==String(i+1)?"selected":""}>Gen ${i+1} · ${GENNAME[i]}</option>`).join("");
+  const topts = Object.keys(TC).map(t => `<option value="${t}" ${ui.type===t?"selected":""}>${esc(TYPES[t]||t)}</option>`).join("");
+  return `
+  <div class="tools">
+    <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Name oder Nummer suchen" value="${esc(ui.q)}" aria-label="Suchen" autocomplete="off"></label>
+    <select id="gen" aria-label="Generation"><option value="0">Alle Generationen</option>${opts}</select>
+    <select id="type" aria-label="Typ"><option value="">Alle Typen</option>${topts}</select>
+    <div class="seg" role="group" aria-label="Anzeigen">
+      ${[["all","Alle"],["got","Entdeckt"],["miss","Fehlend"]].map(([k,l]) => `<button type="button" data-show="${k}" aria-pressed="${ui.show===k}">${l}</button>`).join("")}
+    </div>
+  </div>
+  <div class="grid" id="grid"></div>`;
+}
+function matches(m, q){
+  if (!q) return true;
+  if (/^\d+$/.test(q)) return String(m.n).startsWith(String(parseInt(q, 10)));
+  return m.de.toLowerCase().includes(q) || m.en.toLowerCase().includes(q);
+}
+function fillGrid(){
+  const q = ui.q.trim().toLowerCase();
+  const list = D.filter(m => (ui.gen === "0" || m.gen === +ui.gen) && (!ui.type || m.t.includes(ui.type)) &&
+    !(ui.show === "got" && !found[m.n]) && !(ui.show === "miss" && found[m.n]) && matches(m, q));
+  $("#grid").innerHTML = list.length ? list.map(m => {
+    const got = !!found[m.n];
+    return `<a class="card ${got?"got":""}" href="#mon-${m.n}"><span class="no">Nr. ${pad(m.n)}</span>${got?`<span class="badge" title="Entdeckt">${check}</span>`:""}
+      ${spr(m.n)}<span class="nm">${esc(m.de)}</span>${tyChips(m.t)}</a>`;
+  }).join("") : `<p class="empty" style="grid-column:1/-1">Keine Treffer. Ändere die Suche oder die Filter.</p>`;
+}
+function bindDex(){
+  fillGrid();
+  $("#q").addEventListener("input", e => { ui.q = e.target.value; saveUi(); fillGrid(); });
+  $("#gen").addEventListener("change", e => { ui.gen = e.target.value; saveUi(); fillGrid(); });
+  $("#type").addEventListener("change", e => { ui.type = e.target.value; saveUi(); fillGrid(); });
+  document.querySelectorAll("[data-show]").forEach(b => b.addEventListener("click", () => {
+    ui.show = b.dataset.show; saveUi(); document.querySelectorAll("[data-show]").forEach(x => x.setAttribute("aria-pressed", x === b)); fillGrid();
+  }));
+}
+
+function evoTree(m){
+  const fam = D.filter(x => x.ev && x.ev === m.ev);
+  if (fam.length < 2) return `<p style="margin:0;color:var(--muted)">${esc(m.de)} entwickelt sich nicht.</p>`;
+  const root = fam.find(x => !x.from || !fam.some(y => y.n === x.from)) || fam[0];
+  const stages = []; let cur = [root];
+  while (cur.length) { stages.push(cur); const ids = cur.map(c => c.n); cur = fam.filter(x => ids.includes(x.from)); }
+  return `<div class="evo">${stages.map((st, i) => (i ? `<span class="arr" aria-hidden="true">→</span>` : "") +
+    `<div style="display:flex;flex-wrap:wrap;gap:2px">${st.map(x => `<a href="#mon-${x.n}" aria-current="${x.n===m.n}">${spr(x.n)}${esc(x.de)}</a>`).join("")}</div>`).join("")}</div>`;
+}
+function viewMon(n){
+  const m = D[n-1]; if (!m) return `<p class="empty">Dieses Pokémon gibt es nicht.</p>`;
+  const f = found[n], tot = m.s.reduce((a,b)=>a+b,0), prev = D[n-2], next = D[n];
+  const flags = [m.leg&&"Legendär", m.myth&&"Mysteriös", m.baby&&"Baby"].filter(Boolean);
+  return `<div style="--tc:${TC[m.t[0]]}">
+  <a class="back" href="#dex">← Alle Pokémon</a>
+  <div class="hero">${spr(n)}
+    <div><div class="no">Nr. ${pad(n)} · Gen ${m.gen}</div><h1>${esc(m.de)}</h1>
+      <div style="color:var(--muted);margin:2px 0 8px">${esc(m.g)}${m.en!==m.de?` · engl. ${esc(m.en)}`:""}${flags.length?` · ${flags.join(", ")}`:""}</div>
+      ${tyChips(m.t)}</div></div>
+  <div class="cols">
+    <div class="box"><h2>Beschreibung</h2><p class="flavor">${esc(m.f)}</p>
+      <div class="facts">
+        <div class="fact"><div class="eyebrow">Größe</div><div class="v">${(m.h/10).toLocaleString("de-DE")} m</div></div>
+        <div class="fact"><div class="eyebrow">Gewicht</div><div class="v">${(m.w/10).toLocaleString("de-DE")} kg</div></div>
+        ${m.c?`<div class="fact"><div class="eyebrow">Farbe</div><div class="v">${esc(m.c)}</div></div>`:""}
+        ${m.hab?`<div class="fact"><div class="eyebrow">Lebensraum</div><div class="v">${esc(m.hab)}</div></div>`:""}
+      </div>
+      <div class="eyebrow" style="margin-top:14px">Fähigkeiten</div>
+      <div>${m.a.map(([a,h]) => esc(a) + (h?` <span style="color:var(--muted)">(versteckt)</span>`:"")).join(" · ")}</div>
+    </div>
+    <div class="box"><h2>Basiswerte</h2>
+      ${m.s.map((v,i) => `<div class="stat"><span>${STATN[i]}</span><span class="n">${v}</span><span class="bar"><i style="width:${Math.min(100,v/255*100)}%"></i></span></div>`).join("")}
+      <div class="stat" style="margin-top:4px;font-weight:600"><span>Gesamt</span><span class="n">${tot}</span><span></span></div>
+    </div>
+    <div class="box"><h2>Entwicklung</h2>${evoTree(m)}</div>
+    <div class="box"><h2>Dein Fund</h2>${f ? `<div class="disc">${f.thumb?`<img src="${esc(f.thumb)}" alt="Dein Foto von ${esc(m.de)}">`:""}
+        <div><div class="tag new">Entdeckt</div><div style="margin-top:6px">am ${fmtDate(f.at)}${f.medium?`<br><span style="color:var(--muted)">als ${esc(MED[f.medium]||f.medium)}</span>`:""}</div>
+        <button class="btn small" id="unfind" style="margin-top:8px">Fund entfernen</button></div></div>`
+      : `<p style="margin:0 0 10px;color:var(--muted)">Noch nicht entdeckt. Fotografiere ${esc(m.de)}: als Stofftier, im Spiel, in der Serie oder auf einer Karte.</p><a class="btn primary" href="#scan">Jetzt scannen</a>`}</div>
+  </div>
+  <div class="pager">${prev?`<a href="#mon-${prev.n}"><span>← ${pad(prev.n)} ${esc(prev.de)}</span></a>`:"<span></span>"}${next?`<a href="#mon-${next.n}"><span>${pad(next.n)} ${esc(next.de)} →</span></a>`:"<span></span>"}</div>
+  </div>`;
+}
+function bindMon(n){
+  const b = $("#unfind"); if (!b) return;
+  let armed = false;
+  b.addEventListener("click", async () => {
+    if (!armed) { armed = true; b.textContent = "Wirklich entfernen?"; return; }
+    await removeFound(n); render();
+  });
+}
+
+function viewStats(){
+  const total = D.length, got = Object.keys(found).length, pct = got/total, R = 62, C = 2*Math.PI*R;
+  const recent = Object.values(found).sort((a,b) => b.at - a.at).slice(0, 24);
+  return `
+  <section class="box"><div class="meter">
+    <svg class="ring" viewBox="0 0 150 150" aria-hidden="true">
+      <circle cx="75" cy="75" r="${R}" fill="none" stroke="var(--line)" stroke-width="14"/>
+      <circle cx="75" cy="75" r="${R}" fill="none" stroke="var(--found)" stroke-width="14" stroke-linecap="round" stroke-dasharray="${C*pct} ${C}" transform="rotate(-90 75 75)"/>
+      <text x="75" y="82" text-anchor="middle" font-family="ui-monospace,monospace" font-size="20" fill="var(--ink)">${(pct*100).toLocaleString("de-DE",{maximumFractionDigits:1})} %</text>
+    </svg>
+    <div><div class="eyebrow">Deine Sammlung</div><div class="big">${got} <span style="font-size:22px;color:var(--muted)">von ${total}</span></div>
+      <p style="margin:6px 0 0;color:var(--muted)">${got ? `Noch ${total-got} Pokémon fehlen dir.` : "Du hast noch keins entdeckt. Tippe unten auf den roten Knopf und mach ein Foto."}</p></div>
+  </div></section>
+  <section><div class="sect-h"><h2 style="font-size:18px">Nach Region</h2></div>
+    <div class="gens">${GENR.map(([a,b],i) => { const t = b-a+1, g = D.slice(a-1,b).filter(m => found[m.n]).length;
+      return `<a class="gen" href="#dex" data-gen="${i+1}" style="text-decoration:none;color:inherit"><div class="row"><b>${GENNAME[i]}</b><span class="n">${g}/${t}</span></div><div class="eyebrow">Gen ${i+1}</div><div class="bar"><i style="width:${g/t*100}%"></i></div></a>`; }).join("")}</div>
+  </section>
+  <section><div class="sect-h"><h2 style="font-size:18px">Zuletzt entdeckt</h2>${got?`<a href="#dex" data-show-got class="btn small">Alle entdeckten</a>`:""}</div>
+    ${recent.length ? `<div class="recent">${recent.map(f => { const m = D[f.n-1];
+      return `<a href="#mon-${f.n}">${f.thumb?`<img src="${esc(f.thumb)}" alt="">`:`<div class="ph">${spr(f.n)}</div>`}<span>${esc(m.de)}</span></a>`; }).join("")}</div>`
+      : `<p class="empty" style="padding:16px 0">Hier erscheinen deine Fotos, sobald du etwas entdeckt hast.</p>`}
+  </section>
+  <section class="box settings"><h2>App &amp; Daten</h2>
+    <div class="line"><span>Version <b>${esc(off.current?.version || "–")}</b>${off.current ? " · offline bereit" : " · noch nicht offline eingerichtet"}</span>
+      <button class="btn small" id="bUpd">Nach Updates suchen</button></div>
+    <div id="updMsg" style="color:var(--muted);font-size:14px"></div>
+    <div class="line"><span>Sammlung sichern oder auf ein neues Handy übertragen</span>
+      <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" id="bExport">Sicherung speichern</button><button class="btn small" id="bImport">Sicherung laden</button></span></div>
+    <input type="file" id="inImport" accept="application/json,.json" hidden>
+  </section>
+  <p class="note">Alles läuft auf deinem Handy: Deine Fotos und Funde verlassen das Gerät nie. Nur „Nach Updates suchen“ verbindet sich mit dem Internet.
+    Inoffizielles Fan-Projekt, nicht verbunden mit Nintendo, Game Freak oder The Pokémon Company. Daten und Bilder: PokéAPI. Erkennung: OpenAI CLIP.</p>`;
+}
+function bindStats(){
+  document.querySelectorAll("[data-gen]").forEach(a => a.addEventListener("click", () => { ui.gen = a.dataset.gen; ui.show = "all"; ui.q = ""; saveUi(); }));
+  const g = $("[data-show-got]"); g && g.addEventListener("click", () => { ui.show = "got"; ui.gen = "0"; ui.q = ""; ui.type = ""; saveUi(); });
+  const msg = $("#updMsg");
+  $("#bUpd").onclick = async () => {
+    msg.textContent = "Suche nach Updates …";
+    let man; try { man = await off.remoteManifest(); } catch { msg.textContent = "Keine Internetverbindung. Die App funktioniert trotzdem weiter."; return; }
+    if (off.current && man.version === off.current.version) { msg.textContent = "Du hast die neueste Version."; return; }
+    const old = {}; (off.current?.files || []).forEach(f => old[f.path] = f.hash);
+    const size = man.files.filter(f => old[f.path] !== f.hash).reduce((a, f) => a + f.size, 0);
+    msg.innerHTML = `Version <b>${esc(man.version)}</b> ist verfügbar (${fmtMB(size)}). ${esc(man.notes || "")} <button class="btn small primary" id="bDoUpd">Installieren</button>`;
+    $("#bDoUpd").onclick = async () => { scrollTo(0, 0); await runInstall(man); if (off.current?.version === man.version) location.reload(); };
+  };
+  $("#bExport").onclick = () => {
+    const blob = new Blob([JSON.stringify({app: "taschen-dex", at: Date.now(), found: Object.values(found)})], {type: "application/json"});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "taschen-dex-sicherung.json"; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  $("#bImport").onclick = () => $("#inImport").click();
+  $("#inImport").onchange = async e => {
+    const file = e.target.files[0]; e.target.value = ""; if (!file) return;
+    try {
+      const j = JSON.parse(await file.text()); if (j.app !== "taschen-dex" || !Array.isArray(j.found)) throw 0;
+      let k = 0; for (const r of j.found) { const n = +r.n; if (n >= 1 && n <= 1025 && !found[n]) { await saveFound({n, at: +r.at || Date.now(), medium: MED[r.medium] ? r.medium : "other", thumb: typeof r.thumb === "string" && r.thumb.startsWith("data:image/") ? r.thumb : null}); k++; } }
+      toast(`${k} Funde übernommen.`); render();
+    } catch { toast("Diese Datei ist keine Taschen-Dex-Sicherung."); }
+  };
+}
+
+/* ================= Scanner ================= */
+const scan = {stream: null, phase: "idle", msg: "", shot: null, thumb: null, cands: null, medium: "other", pickQ: ""};
+function stopCam(){ scan.stream?.getTracks().forEach(t => t.stop()); scan.stream = null; }
+function viewScan(){
+  const live = !!scan.stream && scan.phase !== "result";
+  const working = scan.phase === "working";
+  return `
+  <h1 style="font-size:24px;margin:4px 0 2px">Pokémon scannen</h1>
+  <p style="margin:0 0 10px;color:var(--muted)">Stofftier, Videospiel, Serie, Sammelkarte oder Figur: alles zählt. Die Erkennung läuft direkt auf deinem Handy.</p>
+  <div class="scanner">
+    <div class="viewport" id="vp">
+      ${live ? `<video id="cam" playsinline muted autoplay></video>` : scan.shot ? `<img src="${scan.shot}" alt="Dein Foto">`
+        : `<div class="hint">Tippe auf „Kamera starten“ und bring das Pokémon gut ins Bild.</div>`}
+      <span class="corner c1"></span><span class="corner c2"></span><span class="corner c3"></span><span class="corner c4"></span>
+      ${working ? `<span class="sweep"></span>` : ""}
+    </div>
+    <div class="scan-actions">
+      ${live ? `<button class="btn primary" id="bShoot" ${working?"disabled":""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Foto</button>
+        <button class="btn" id="bBurst" ${working?"disabled":""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>Filmen</button>`
+      : `<button class="btn primary" id="bCam" ${working?"disabled":""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Kamera starten</button>
+        <button class="btn" id="bVideo" ${working?"disabled":""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>Video</button>`}
+      <button class="btn" id="bPick" ${working?"disabled":""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg>Aus Galerie</button>
+    </div>
+    <div class="status" id="status" aria-live="polite">${esc(scan.msg)}</div>
+  </div>
+  <div id="results">${scan.phase === "result" ? viewResult() : ""}</div>
+  ${scan.phase !== "result" ? `<div class="tips"><b>So klappt es am besten</b><ul>
+    <li>Ein Pokémon pro Bild, möglichst groß und mittig.</li>
+    <li>„Filmen“ macht drei Bilder hintereinander und ist dadurch etwas genauer.</li>
+    <li>Am Bildschirm: Spiegelungen vermeiden und nah genug rangehen.</li>
+    <li>Die KI schlägt dir die wahrscheinlichsten Pokémon vor, du tippst auf das richtige.</li></ul></div>` : ""}`;
+}
+function viewResult(){
+  const c = scan.cands || [];
+  const q = scan.pickQ.trim().toLowerCase();
+  const pl = q ? D.filter(m => matches(m, q)).slice(0, 8) : [];
+  return `<h2 style="font-size:18px;margin:16px 0 4px">Welches Pokémon ist das?</h2>
+    <div class="eyebrow">Tippe auf das richtige</div>
+    <div class="cands">${c.map((x, i) => { const m = D[x.n-1], got = !!found[x.n];
+      return `<button class="cand" data-pick="${x.n}">${spr(x.n)}<span class="info"><span class="nm">${esc(m.de)}</span>
+        <span class="meta" style="display:block">Nr. ${pad(x.n)}${got ? " · schon in deiner Sammlung" : ""}${i===0 && x.p < 0.35 ? " · unsicher" : ""}</span></span>
+        <span class="pct">${Math.round(x.p*100)} %</span></button>`; }).join("")}</div>
+    <div class="eyebrow" style="margin-top:14px">Gefunden als</div>
+    <div class="medrow">${MEDKEYS.map(k => `<button type="button" data-med="${k}" aria-pressed="${scan.medium===k}">${MED[k]}</button>`).join("")}</div>
+    <div class="pick"><div class="eyebrow" style="margin-bottom:6px">Nicht dabei? Selbst suchen</div>
+      <input id="pickQ" type="search" placeholder="Name oder Nummer" value="${esc(scan.pickQ)}" autocomplete="off">
+      <div class="picklist">${pl.map(m => `<button data-pick="${m.n}">${spr(m.n)}<span>${pad(m.n)} · ${esc(m.de)}</span></button>`).join("")}</div></div>
+    <div style="margin-top:14px"><button class="btn" id="bAgain">Nochmal scannen</button></div>`;
+}
+function setStatus(t){ scan.msg = t; const s = $("#status"); if (s) s.textContent = t; }
+async function startCam(){
+  try {
+    scan.stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: "environment"}, width: {ideal: 1280}, height: {ideal: 960}}, audio: false});
+    scan.phase = "idle"; scan.shot = null; setStatus(""); render();
+  } catch {
+    setStatus("Kein Kamerazugriff. Erlaube die Kamera in den Einstellungen oder nutze die System-Kamera.");
+    $("#inPhoto").click();
+  }
+}
+function attachCam(){ const v = $("#cam"); if (v && scan.stream) { v.srcObject = scan.stream; v.play().catch(() => {}); } }
+function snapCanvas(src){
+  const w = src.videoWidth || src.naturalWidth || src.width, h = src.videoHeight || src.naturalHeight || src.height, k = Math.min(1, 1280 / Math.max(w, h));
+  const c = document.createElement("canvas"); c.width = Math.round(w*k); c.height = Math.round(h*k);
+  c.getContext("2d").drawImage(src, 0, 0, c.width, c.height); return c;
+}
+function thumbOf(src){
+  const w = src.width, h = src.height, s = Math.min(w, h), c = document.createElement("canvas"); c.width = c.height = 240;
+  c.getContext("2d").drawImage(src, (w-s)/2, (h-s)/2, s, s, 0, 0, 240, 240); return c.toDataURL("image/jpeg", 0.75);
+}
+async function analyze(frames){ // frames: canvases
+  scan.phase = "working"; scan.shot = frames[0].toDataURL("image/jpeg", 0.85); scan.thumb = thumbOf(frames[0]);
+  stopCam(); render();
+  try {
+    if (!ai.sess) { setStatus("Starte die Erkennungs-KI …"); await loadAI(); }
+    setStatus("Analysiere …");
+    await new Promise(r => setTimeout(r, 30));
+    let embs = [];
+    for (const f of frames) embs = embs.concat(await embed(crops(f)));
+    scan.cands = rank(embs).slice(0, 3);
+    scan.medium = guessMedium(embs);
+    scan.pickQ = ""; scan.phase = "result"; setStatus("");
+  } catch (e) {
+    scan.phase = "idle";
+    setStatus(off.current ? "Die Erkennung ist fehlgeschlagen. Versuch es nochmal." : "Die Erkennungs-KI ist noch nicht heruntergeladen. Richte die App oben einmal mit Internet ein.");
+  }
+  render();
+  if (scan.phase === "result") $("#results")?.scrollIntoView({behavior: "smooth", block: "start"});
+}
+async function burst(){
+  const v = $("#cam"); if (!v) return; const frames = [];
+  for (let i = 0; i < 3; i++) { setStatus(`Filme … ${i+1}/3`); frames.push(snapCanvas(v)); await new Promise(r => setTimeout(r, 450)); }
+  analyze(frames);
+}
+function loadImage(url){ return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; }); }
+function videoFrames(url, n){
+  return new Promise((res, rej) => {
+    const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+    v.onerror = () => rej(new Error("video"));
+    v.onloadedmetadata = async () => {
+      const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 1, out = [];
+      try { for (let i = 1; i <= n; i++) { await new Promise(r => { v.onseeked = r; v.currentTime = dur * i / (n + 1); }); out.push(snapCanvas(v)); } res(out); }
+      catch (e) { rej(e); }
+    };
+  });
+}
+async function handleFile(file){
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  try {
+    const frames = file.type.startsWith("video/") ? await videoFrames(url, 3) : [snapCanvas(await loadImage(url))];
+    await analyze(frames);
+  } catch { setStatus("Die Datei ließ sich nicht öffnen. Versuch ein anderes Foto oder Video."); }
+  finally { URL.revokeObjectURL(url); }
+}
+function bindScan(){
+  attachCam();
+  const on = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+  on("#bCam", startCam);
+  on("#bShoot", () => { const v = $("#cam"); if (v && v.videoWidth) analyze([snapCanvas(v)]); });
+  on("#bBurst", burst);
+  on("#bVideo", () => $("#inVideo").click());
+  on("#bPick", () => $("#inPick").click());
+  on("#bAgain", () => { scan.phase = "idle"; scan.shot = null; scan.cands = null; startCam(); });
+  document.querySelectorAll("[data-med]").forEach(b => b.onclick = () => { scan.medium = b.dataset.med; document.querySelectorAll("[data-med]").forEach(x => x.setAttribute("aria-pressed", x === b)); });
+  const pq = $("#pickQ");
+  if (pq) pq.oninput = e => { scan.pickQ = e.target.value; const r = $("#results"); r.innerHTML = viewResult(); bindScan(); const p = $("#pickQ"); p.focus(); p.setSelectionRange(p.value.length, p.value.length); };
+  document.querySelectorAll("[data-pick]").forEach(b => b.onclick = async () => {
+    const n = +b.dataset.pick, m = D[n-1];
+    if (found[n]) { toast(`${m.de} ist schon in deiner Sammlung.`); }
+    else { await saveFound({n, at: Date.now(), medium: scan.medium, thumb: scan.thumb}); toast(`Neu entdeckt: ${m.de}!`); }
+    scan.phase = "idle"; scan.shot = null; scan.cands = null; scan.msg = "";
+    location.hash = "mon-" + n;
+  });
+  if (scan.phase !== "working" && off.current && !ai.sess) loadAI().catch(() => {}); // KI schon mal vorladen
+}
+["inPhoto","inVideo","inPick"].forEach(id => $("#" + id).addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (location.hash !== "#scan") location.hash = "scan"; handleFile(f); }));
+
+/* ================= Router ================= */
+let lastRoute = "";
+function render(){
+  if (!D) return;
+  const h = location.hash.slice(1) || "dex", v = $("#view"), m = /^mon-(\d+)$/.exec(h);
+  const tab = m ? "dex" : (["scan","sammlung"].includes(h) ? h : "dex");
+  document.querySelectorAll(".tab").forEach(t => { if (t.dataset.tab === tab) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current"); });
+  if (h !== "scan") stopCam();
+  const same = h === lastRoute, y = scrollY;
+  if (m) { v.innerHTML = viewMon(+m[1]); bindMon(+m[1]); }
+  else if (h === "scan") { v.innerHTML = viewScan(); bindScan(); }
+  else if (h === "sammlung") { v.innerHTML = viewStats(); bindStats(); }
+  else { if (same && $("#grid")) { fillGrid(); return; } v.innerHTML = viewDex(); bindDex(); }
+  let sy = 0; try { sy = +sessionStorage.getItem("tdex-y") || 0; } catch {}
+  scrollTo(0, same ? y : (h === "dex" ? sy : 0));
+  lastRoute = h;
+}
+addEventListener("scroll", () => { if ((location.hash.slice(1) || "dex") === "dex") try { sessionStorage.setItem("tdex-y", scrollY); } catch {} }, {passive: true});
+addEventListener("hashchange", render);
+
+/* ================= Start ================= */
+(async () => {
+  if ("serviceWorker" in navigator) { try { await navigator.serviceWorker.register("sw.js"); } catch {} }
+  try { await store.open(); (await store.all()).forEach(r => found[r.n] = r); } catch { toast("Lokaler Speicher nicht verfügbar. Funde werden nicht gespeichert."); }
+  updatePill();
+  off.current = await off.localManifest().catch(() => null);
+  if (!off.current) { try { off.manifest = await off.remoteManifest(); } catch {} }
+  renderSetup();
+  try { const j = await (await fetch("data/dex.json")).json(); D = j.mons; TYPES = j.types; render(); }
+  catch { $("#view").innerHTML = `<p class="empty">Die Pokémon-Daten konnten nicht geladen werden. Verbinde dich einmal mit dem Internet und öffne die App neu.</p>`; }
+})();
+})();

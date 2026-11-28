@@ -1,0 +1,30 @@
+# Taschen-Dex
+
+Ein inoffizielles Pokémon-Fanlexikon fürs Handy. Es läuft **komplett offline**: Die Liste aller 1025 Pokémon, die Detailseiten, deine Sammlung und die Kamera-Erkennung funktionieren ohne Internet. Die App verbindet sich nur, wenn du sie zum ersten Mal einrichtest oder unter „Sammlung → Nach Updates suchen“ tippst.
+
+## Auf dem Handy installieren
+
+1. Öffne den Link zur App im Browser (Android: Chrome, iPhone: Safari).
+2. Tippe auf **„Jetzt herunterladen“**. Die App lädt einmalig etwa 105 MB, am besten im WLAN.
+3. Lege die App auf den Startbildschirm:
+   - **Android (Chrome):** Menü ⋮ → „App installieren“ oder „Zum Startbildschirm hinzufügen“
+   - **iPhone (Safari):** Teilen-Knopf → „Zum Home-Bildschirm“
+4. Ab jetzt die App über das Symbol öffnen. Sie funktioniert auch im Flugmodus.
+
+## So funktioniert die Erkennung
+
+Die App enthält das Bilderkennungsmodell CLIP (ViT-B/16, quantisiert, rund 85 MB). Es läuft direkt im Browser über ONNX Runtime Web. Für jedes Pokémon sind Vergleichswerte aus mehreren Bildern und aus seinem Namen gespeichert. Dein Foto wird damit verglichen, und die App schlägt die drei ähnlichsten Pokémon vor. Du tippst auf das richtige. Fotos und Funde bleiben auf dem Handy (IndexedDB).
+
+## Updates veröffentlichen
+
+1. Dateien ändern.
+2. `python3 build-files.py 1.0.1 "Was ist neu"` ausführen. Das erzeugt `files.json` mit neuer Versionsnummer.
+3. Alles hochladen (commit + push). In der App erscheint das Update, sobald man „Nach Updates suchen“ tippt. Geladen werden nur geänderte Dateien.
+
+## Quellen
+
+- Pokémon-Daten und Bilder: [PokéAPI](https://pokeapi.co) (Daten und Sprites)
+- Erkennungsmodell: OpenAI CLIP, ONNX-Fassung von Xenova (Hugging Face)
+- ONNX Runtime Web (MIT-Lizenz, siehe `vendor/`)
+
+Inoffizielles Fan-Projekt. Pokémon und alle zugehörigen Namen und Bilder gehören Nintendo, Game Freak und The Pokémon Company. Dieses Projekt ist nicht mit ihnen verbunden.

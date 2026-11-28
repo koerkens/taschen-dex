@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Taschen-Dex</title>
+<meta name="theme-color" content="#17242f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Taschen-Dex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand"><span class="lens" aria-hidden="true"></span>Taschen-Dex</div>
+    <div class="count-pill"><b id="pillN">0</b> / 1025 entdeckt</div>
+  </header>
+  <div id="setup" hidden></div>
+  <main id="view"><p class="empty">Lade Daten …</p></main>
+</div>
+
+<nav class="tabs" aria-label="Hauptnavigation">
+  <a class="tab" href="#dex" data-tab="dex">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Alle</a>
+  <a class="tab scan" href="#scan" data-tab="scan" aria-label="Scannen">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3.5"/></svg></a>
+  <a class="tab" href="#sammlung" data-tab="sammlung">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>Sammlung</a>
+</nav>
+
+<input type="file" id="inPhoto" accept="image/*" capture="environment" hidden>
+<input type="file" id="inVideo" accept="video/*" capture="environment" hidden>
+<input type="file" id="inPick" accept="image/*,video/*" hidden>
+
+<script src="vendor/ort.wasm.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
