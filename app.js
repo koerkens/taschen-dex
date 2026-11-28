@@ -390,9 +390,54 @@ function chunkLines(lines, max = 260){
   for (const l of lines) { if (cur && (cur + " " + l).length > max) { out.push(cur); cur = l; } else cur = cur ? cur + " " + l : l; }
   if (cur) out.push(cur); return out;
 }
-function profStop(){ prof.token++; prof.speaking = false; try { synth?.cancel(); } catch {} const b = $("#bProf"); if (b) b.classList.remove("on"); }
-function profSpeak(lines, onLine, onEnd){
-  profStop(); if (!synth) { onEnd?.("nosynth"); return; }
+/* Eigene Professor-Stimme (läuft in tts-worker.js) */
+const OWN_LS = {ruhig: 1.0, normal: 0.85, schnell: 0.74}, OWN_RATE = {normal: 1.0, tief: 0.9, "sehr tief": 0.82};
+const own = {worker: null, pending: new Map(), id: 0, ctx: null, sources: [], failed: false};
+const useOwnVoice = () => profPref("engine", "own") === "own" && !own.failed && !!off.current;
+function ownWorker(){
+  if (!own.worker) {
+    own.worker = new Worker("tts-worker.js");
+    own.worker.onmessage = e => { const m = e.data, p = own.pending.get(m.id); if (!p) return; own.pending.delete(m.id); m.type === "error" ? p.rej(m.msg) : p.res(m.audio); };
+    own.worker.onerror = () => { own.failed = true; for (const p of own.pending.values()) p.rej("worker"); own.pending.clear(); };
+  }
+  return own.worker;
+}
+function ownCall(msg){ const id = ++own.id; return new Promise((res, rej) => { own.pending.set(id, {res, rej}); ownWorker().postMessage({...msg, id}); }); }
+function ownWarmup(){ if (useOwnVoice()) ownCall({type: "init"}).catch(() => { own.failed = true; }); }
+function ttsText(t){ return t.replace(/(\d) m\b/g, "$1 Meter").replace(/(\d) kg\b/g, "$1 Kilogramm").replace(/(\d) cm\b/g, "$1 Zentimeter"); }
+// Erster Satz allein (schneller Start), danach größere Stücke
+function chunkOwn(lines){ if (!lines.length) return []; return [lines[0], ...chunkLines(lines.slice(1), 180)]; }
+async function ownSpeak(chunks, onLine, onEnd){
+  const tok = prof.token;
+  if (!own.ctx || own.ctx.state === "closed") own.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const ctx = own.ctx; ctx.resume().catch(() => {});
+  const rate = OWN_RATE[profPref("pitch", "tief")] ?? 0.9, ls = OWN_LS[profPref("rate", "normal")] ?? 0.85;
+  own.sources = []; let t = 0;
+  let next = ownCall({type: "synth", text: ttsText(chunks[0]), lengthScale: ls});
+  for (let i = 0; i < chunks.length; i++) {
+    const audio = await next; if (tok !== prof.token) return;
+    if (i + 1 < chunks.length) next = ownCall({type: "synth", text: ttsText(chunks[i+1]), lengthScale: ls});
+    const buf = ctx.createBuffer(1, audio.length, 22050); buf.copyToChannel(audio, 0);
+    const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.connect(ctx.destination);
+    t = Math.max(t, ctx.currentTime + 0.03); src.start(t); own.sources.push(src);
+    const k = i; setTimeout(() => tok === prof.token && onLine?.(k), Math.max(0, (t - ctx.currentTime) * 1000));
+    t += buf.duration / rate + 0.15;
+  }
+  setTimeout(() => { if (tok === prof.token) { prof.speaking = false; onEnd?.(); } }, Math.max(0, (t - ctx.currentTime) * 1000));
+}
+function profStop(){
+  prof.token++; prof.speaking = false; try { synth?.cancel(); } catch {}
+  own.sources.forEach(s => { try { s.stop(); } catch {} }); own.sources = [];
+  const b = $("#bProf"); if (b) b.classList.remove("on");
+}
+function profSpeak(lines, onLine, onEnd, onFail){
+  profStop();
+  if (useOwnVoice()) {
+    prof.speaking = true;
+    ownSpeak(lines, onLine, onEnd).catch(() => { own.failed = true; prof.speaking = false; onFail ? onFail() : profSpeak(lines, onLine, onEnd); });
+    return;
+  }
+  if (!synth) { onEnd?.("nosynth"); return; }
   const v = pickVoice(), tok = ++prof.token; prof.speaking = true; let i = 0;
   const next = () => {
     if (tok !== prof.token) return;
@@ -409,15 +454,17 @@ function bindProf(n){
   const b = $("#bProf"), box = $("#profBox"); if (!b) return;
   b.onclick = () => {
     if (prof.speaking) { profStop(); box.hidden = true; return; }
-    const lines = chunkLines(profScript(n)); loadVoices();
+    const sentences = profScript(n), ownV = useOwnVoice(); loadVoices();
+    const lines = ownV ? chunkOwn(sentences) : chunkLines(sentences);
     box.hidden = false;
     box.innerHTML = `<div class="prof-av">${PROF_SVG}</div><div class="prof-bubble"><div class="eyebrow">Der Professor erklärt</div>
       <p>${lines.map((l, i) => `<span data-l="${i}">${esc(l)}</span>`).join(" ")}</p>
-      ${!synth || !prof.voices.length ? `<p class="prof-note">Auf diesem Handy ist keine deutsche Stimme eingerichtet, darum steht die Erklärung hier zum Vorlesen. So geht's: Android: Einstellungen → Bedienungshilfen → Text-in-Sprache → Deutsch installieren. iPhone: Einstellungen → Bedienungshilfen → Gesprochene Inhalte → Stimmen → Deutsch.</p>` : ""}</div>`;
-    if (!synth) return; // ohne Sprachausgabe bleibt der Text zum Vorlesen
-    b.classList.add("on");
-    profSpeak(lines, k => { box.querySelectorAll("[data-l]").forEach(s => s.classList.toggle("now", +s.dataset.l === k)); box.querySelector(`[data-l="${k}"]`)?.scrollIntoView?.({block: "nearest", behavior: "smooth"}); },
+      ${ownV ? `<p class="prof-note" id="profWait">Der Professor räuspert sich …</p>` : ""}
+      ${!ownV && (!synth || !prof.voices.length) ? `<p class="prof-note">Auf diesem Handy ist keine deutsche Stimme eingerichtet, darum steht die Erklärung hier zum Vorlesen. So geht's: Android: Einstellungen → Bedienungshilfen → Text-in-Sprache → Deutsch installieren. iPhone: Einstellungen → Bedienungshilfen → Gesprochene Inhalte → Stimmen → Deutsch.</p>` : ""}</div>`;
+    if (!ownV && !synth) return; // ohne Sprachausgabe bleibt der Text zum Vorlesen
+    profSpeak(lines, k => { $("#profWait")?.remove(); box.querySelectorAll("[data-l]").forEach(s => s.classList.toggle("now", +s.dataset.l === k)); box.querySelector(`[data-l="${k}"]`)?.scrollIntoView?.({block: "nearest", behavior: "smooth"}); },
       () => { b.classList.remove("on"); box.querySelectorAll(".now").forEach(s => s.classList.remove("now")); });
+    b.classList.add("on"); // nach profSpeak, weil das vorher alles Laufende stoppt
   };
 }
 
@@ -531,7 +578,7 @@ function viewMon(n){
   </div>`;
 }
 function bindMon(n){
-  bindProf(n);
+  bindProf(n); setTimeout(ownWarmup, 600);
   const b = $("#unfind"); if (!b) return;
   let armed = false;
   b.addEventListener("click", async () => {
@@ -567,12 +614,15 @@ function viewStats(){
     <div class="line"><span>Version <b>${esc(off.current?.version || "–")}</b>${off.current ? " · offline bereit" : " · noch nicht offline eingerichtet"}</span>
       <button class="btn small" id="bUpd">Nach Updates suchen</button></div>
     <div id="updMsg" style="color:var(--muted);font-size:14px"></div>
-    <div class="line"><label for="selVoice">Stimme des Professors</label>
-      <span style="display:flex;gap:6px;flex-wrap:wrap;min-width:0"><select id="selVoice" style="max-width:220px"></select><button class="btn small" id="bVoiceTest">Probe hören</button></span></div>
+    <div class="line"><label for="selEngine">Professor-Stimme</label>
+      <span style="display:flex;gap:6px;flex-wrap:wrap;min-width:0"><select id="selEngine"><option value="own" ${profPref("engine","own")==="own"?"selected":""}>Eigene Stimme (immer gleich)</option><option value="system" ${profPref("engine","own")==="system"?"selected":""}>Stimme des Handys</option></select>
+      <button class="btn small" id="bVoiceTest">Probe hören</button></span></div>
+    <div class="line" id="lineVoice"><label for="selVoice">Handy-Stimme</label>
+      <span style="display:flex;gap:6px;flex-wrap:wrap;min-width:0"><select id="selVoice" style="max-width:220px"></select></span></div>
     <div class="line"><span>Tempo und Stimmlage</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><select id="selRate" aria-label="Tempo">${Object.keys(PROF_RATE).map(k => `<option ${profPref("rate","normal")===k?"selected":""}>${k}</option>`).join("")}</select>
       <select id="selPitch" aria-label="Stimmlage">${Object.keys(PROF_PITCH).map(k => `<option ${profPref("pitch","tief")===k?"selected":""}>${k}</option>`).join("")}</select></span></div>
-    <p class="prof-note" style="margin:0">Du hörst eine Frauenstimme? Dann stell im Handy eine männliche deutsche Stimme ein. Samsung: Einstellungen → Allgemeine Verwaltung → Text-zu-Sprache → beim bevorzugten Modul auf das Zahnrad → Deutsch → männliche Stimme wählen. Andere Android-Handys: Einstellungen → Bedienungshilfen → Text-in-Sprache. Danach die App einmal schließen und neu öffnen.</p>
+    <p class="prof-note" id="sysNote" style="margin:0">Du hörst eine Frauenstimme? Dann stell im Handy eine männliche deutsche Stimme ein. Samsung: Einstellungen → Allgemeine Verwaltung → Text-zu-Sprache → beim bevorzugten Modul auf das Zahnrad → Deutsch → männliche Stimme wählen. Andere Android-Handys: Einstellungen → Bedienungshilfen → Text-in-Sprache. Danach die App einmal schließen und neu öffnen.</p>
     <div class="line"><span>Alle Trainer und Funde sichern oder auf ein neues Handy übertragen</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" id="bExport">Sicherung speichern</button><button class="btn small" id="bImport">Sicherung laden</button></span></div>
     <input type="file" id="inImport" accept="application/json,.json" hidden>
@@ -596,9 +646,13 @@ function bindStats(){
   };
   fillVoices(); synth?.addEventListener?.("voiceschanged", fillVoices);
   sv.onchange = () => { try { localStorage.setItem("tdex-voice", sv.value); } catch {} };
+  const se = $("#selEngine"), lv = $("#lineVoice"), syncEngine = () => { lv.hidden = se.value === "own"; const n = $("#sysNote"); if (n) n.hidden = se.value === "own"; };
+  se.onchange = () => { try { localStorage.setItem("tdex-engine", se.value); } catch {} own.failed = false; syncEngine(); };
+  syncEngine();
   $("#selRate").onchange = e => { try { localStorage.setItem("tdex-rate", e.target.value); } catch {} };
   $("#selPitch").onchange = e => { try { localStorage.setItem("tdex-pitch", e.target.value); } catch {} };
-  $("#bVoiceTest").onclick = () => profSpeak([`Hallo ${activeTrainer()?.name || ""}! Ich bin der Professor. Ich erkläre dir alle Pokémon.`]);
+  $("#bVoiceTest").onclick = () => { const b = $("#bVoiceTest"); b.textContent = "Moment …";
+    profSpeak([`Hallo ${activeTrainer()?.name || ""}! Ich bin der Professor. Ich erkläre dir alle Pokémon.`], () => { b.textContent = "Probe hören"; }, () => { b.textContent = "Probe hören"; }); };
   const msg = $("#updMsg");
   $("#bUpd").onclick = async () => {
     msg.textContent = "Suche nach Updates …";

@@ -1,6 +1,6 @@
 {
- "version": "1.3.2",
- "notes": "Professor spricht schneller und fl\u00fcssiger, Tempo und Stimmlage einstellbar.",
+ "version": "1.4.0",
+ "notes": "Neu: Der Professor hat jetzt eine eigene Stimme.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 63258,
-   "hash": "b4328d8ba98dfb7f"
+   "size": 67375,
+   "hash": "eb4616ba6a888968"
   },
   {
    "path": "data/dex.json",
@@ -118,6 +118,11 @@
    "hash": "bf6ca65475384212"
   },
   {
+   "path": "tts-worker.js",
+   "size": 1827,
+   "hash": "dd17b53cf91a5e64"
+  },
+  {
    "path": "vendor/ort-wasm-simd-threaded.mjs",
    "size": 24618,
    "hash": "745eb7c0ce6f18a6"
@@ -131,6 +136,31 @@
    "path": "vendor/ort.wasm.min.js",
    "size": 49026,
    "hash": "e66568724f8848e5"
+  },
+  {
+   "path": "vendor/piper_phonemize.data",
+   "size": 888032,
+   "hash": "c4b686395e64bb96"
+  },
+  {
+   "path": "vendor/piper_phonemize.js",
+   "size": 111500,
+   "hash": "f9b7c1ae5d991c6f"
+  },
+  {
+   "path": "vendor/piper_phonemize.wasm",
+   "size": 635212,
+   "hash": "b777cd107a91d2bc"
+  },
+  {
+   "path": "voice/MODEL_CARD.txt",
+   "size": 427,
+   "hash": "c638118fb06eb07d"
+  },
+  {
+   "path": "voice/thorsten.onnx",
+   "size": 63221984,
+   "hash": "fd270eb3d1ebf91d"
   }
  ]
 }

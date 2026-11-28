@@ -5,7 +5,7 @@ Ein inoffizielles Pokémon-Fanlexikon fürs Handy. Es läuft **komplett offline*
 ## Auf dem Handy installieren
 
 1. Öffne den Link zur App im Browser (Android: Chrome, iPhone: Safari).
-2. Tippe auf **„Jetzt herunterladen“**. Die App lädt einmalig etwa 175 MB, am besten im WLAN.
+2. Tippe auf **„Jetzt herunterladen“**. Die App lädt einmalig etwa 240 MB, am besten im WLAN.
 3. Lege die App auf den Startbildschirm:
    - **Android (Chrome):** Menü ⋮ → „App installieren“ oder „Zum Startbildschirm hinzufügen“
    - **iPhone (Safari):** Teilen-Knopf → „Zum Home-Bildschirm“
@@ -19,6 +19,10 @@ Die App enthält das Bilderkennungsmodell CLIP (ViT-B/16, quantisiert, rund 85 M
 
 Im Suchfeld kann man Pokémon beschreiben, z. B. „gelbe Maus mit roten Backen“. Dafür läuft ein deutschsprachiges Textmodell (clip-ViT-B-32-multilingual-v1, auf deutschen Wortschatz gekürzt, quantisiert, rund 67 MB) lokal. Es vergleicht die Beschreibung mit Bildern und den deutschen Pokédex-Texten. Dazu kommt eine Stichwortsuche über Farbe, Typ, Kategorie und Beschreibungen.
 
+## Professor-Stimme
+
+Der Professor spricht mit einer eingebauten Stimme: Piper TTS mit der Stimme „Thorsten“ (medium, Datensatz CC0, https://github.com/thorstenMueller/Thorsten-Voice). Die Laute erzeugt espeak-ng (GPL-3.0, über piper-phonemize als WebAssembly, auf deutsche Daten gekürzt). Alles läuft offline in `tts-worker.js`. Unter Sammlung lässt sich stattdessen die Stimme des Handys wählen.
+
 ## Updates veröffentlichen
 
 1. Dateien ändern.
@@ -30,5 +34,6 @@ Im Suchfeld kann man Pokémon beschreiben, z. B. „gelbe Maus mit roten Backen�
 - Pokémon-Daten und Bilder: [PokéAPI](https://pokeapi.co) (Daten und Sprites)
 - Erkennungsmodell: OpenAI CLIP, ONNX-Fassung von Xenova (Hugging Face)
 - ONNX Runtime Web (MIT-Lizenz, siehe `vendor/`)
+- Sprachausgabe: Piper (MIT), Stimme Thorsten (CC0), espeak-ng (GPL-3.0)
 
 Inoffizielles Fan-Projekt. Pokémon und alle zugehörigen Namen und Bilder gehören Nintendo, Game Freak und The Pokémon Company. Dieses Projekt ist nicht mit ihnen verbunden.
