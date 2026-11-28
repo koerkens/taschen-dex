@@ -397,7 +397,7 @@ const OWN_LS = {ruhig: 1.0, normal: 0.85, schnell: 0.74}, OWN_RATE = {normal: 1.
 // Altersklang: tiefer und langsamer abspielen, leichtes Zittern (Vibrato + Tremolo), weicherer Klang
 const OWN_AGE = {
   normal:     {rate: 1.0,  vib: 0,  trem: 0,    lp: 0,    pause: 0.15},
-  "jung und motiviert": {rate: 1.1, lsMul: 0.9, noiseW: 0.55, vib: 0, trem: 0, lp: 0, presence: 4, pause: 0.1, young: true},
+  "jung und motiviert": {rate: 1.1, lsMul: 1.0, noiseW: 0.55, vib: 0, trem: 0, lp: 0, presence: 4, pause: 0.22, young: true},
   erfahren:   {rate: 0.97, vib: 0,  trem: 0,    lp: 0, warm: 2, presence: 3, pause: 0.3},
   alt:        {rate: 0.94, vib: 14, trem: 0.06, lp: 4800, pause: 0.25},
   "sehr alt": {rate: 0.9,  vib: 24, trem: 0.1,  lp: 3800, pause: 0.35}

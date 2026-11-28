@@ -1,6 +1,6 @@
 {
- "version": "1.5.0",
- "notes": "Neu: Der Professor klingt jung und motiviert (unter Sammlung umstellbar).",
+ "version": "1.5.1",
+ "notes": "Professor spricht etwas ruhiger.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 73604,
-   "hash": "36de6ef884f77c98"
+   "size": 73605,
+   "hash": "f166548b4a71f11e"
   },
   {
    "path": "data/dex.json",
