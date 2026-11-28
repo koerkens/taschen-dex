@@ -404,7 +404,33 @@ function ownWorker(){
 }
 function ownCall(msg){ const id = ++own.id; return new Promise((res, rej) => { own.pending.set(id, {res, rej}); ownWorker().postMessage({...msg, id}); }); }
 function ownWarmup(){ if (useOwnVoice()) ownCall({type: "init"}).catch(() => { own.failed = true; }); }
-function ttsText(t){ return t.replace(/(\d) m\b/g, "$1 Meter").replace(/(\d) kg\b/g, "$1 Kilogramm").replace(/(\d) cm\b/g, "$1 Zentimeter"); }
+// Aussprache-Hilfe für die Professor-Stimme: Namen so geschrieben, wie man sie spricht.
+const SAY = {"Pokémon":"Pokemon","Pokédex":"Pokedex","Pikachu":"Pikatschu","Raichu":"Raitschu","Pichu":"Pitschu","Schiggy":"Schiggi","Raupy":"Raupi",
+"Krabby":"Krabbi","Phanpy":"Fanpi","Magby":"Magbi","Manaphy":"Manafi","Burmy":"Burmi","Waaty":"Wati","Froxy":"Froxi","Wolly":"Wolli","Yuyu":"Juju",
+"Nidoqueen":"Nidokwien","Nockchan":"Nocktschan","Chaneira":"Tschaneira","Porygon":"Porigon","Porygon2":"Porigon 2","Porygon-Z":"Porigon Z",
+"Mewtu":"Mijutu","Mew":"Miju","Hoothoot":"Hut Hut","Ledyba":"Lediba","Togetic":"Togetik","Yanma":"Janma","Yanmega":"Janmega","Icognito":"Ikognito",
+"Magcargo":"Magkargo","Octillery":"Oktilleri","Donphan":"Donfan","Farbeagle":"Farbiegel","Raikou":"Raiko","Suicune":"Suikune","Ho-Oh":"Ho Oh",
+"Celebi":"Selebi","Reptain":"Reptehn","Fiffyen":"Fiffien","Magnayen":"Magnajen","Nincada":"Ninkada","Ninjask":"Nindschask","Ninjatom":"Nindschatom",
+"Hariyama":"Harijama","Eneco":"Eneko","Volbeat":"Volbiet","Wailmer":"Wehlmer","Wailord":"Wehlord","Camaub":"Kamaub","Camerupt":"Kamerupt",
+"Kecleon":"Kekleon","Shuppet":"Schuppet","Relicanth":"Relikant","Regice":"Regeis","Registeel":"Registiel","Kyogre":"Kaiogre","Groudon":"Graudon",
+"Rayquaza":"Rehkwasa","Jirachi":"Dschiratschi","Deoxys":"Deoxis","Sheinux":"Scheinux","Charmian":"Scharmian","Shnurgarst":"Schnurgarst",
+"Shnebedeck":"Schnebedeck","Lucario":"Lukario","Frosdedje":"Frosdedsche","Heatran":"Hietran","Cresselia":"Kresselia","Phione":"Fione",
+"Shaymin":"Scheemin","Arceus":"Arkeus","Victini":"Viktini","Yorkleff":"Jorkleff","Felilou":"Felilu","Vegichita":"Vegitschita","Grillchita":"Grilltschita",
+"Sodachita":"Sodatschita","Picochilla":"Pikotschilla","Chillabell":"Tschillabell","Piccolente":"Pikkolente","Cavalanzas":"Kavalanzas","Lin-Fu":"Lin Fu",
+"Wie-Shu":"Wie Schu","Sharfax":"Scharfax","Shardrago":"Schardrago","Caesurio":"Zäsurio","Washakwil":"Waschakwil","Flabébé":"Flabebe","Pam-Pam":"Pam Pam",
+"Coiffwaff":"Koaffwaff","Calamanero":"Kalamanero","Scampisto":"Skampisto","Clavion":"Klavion","Pumpdjinn":"Pumpdschinn","eF-eM":"Ef Em",
+"Yveltal":"Iweltal","Diancie":"Diansi","Hoopa":"Hupa","Volcanion":"Volkanion","Choreogel":"Koreogel","Bandelby":"Bandelbi","Curelei":"Kurelei",
+"Typ:Null":"Typ Null","Sen-Long":"Sen Long","Kapu-Riki":"Kapu Riki","Kapu-Fala":"Kapu Fala","Kapu-Toro":"Kapu Toro","Kapu-Kime":"Kapu Kime",
+"Cosmog":"Kosmog","Cosmovum":"Kosmovum","Necrozma":"Nekrozma","Marshadow":"Marschado","Chimpep":"Tschimpep","Chimstix":"Tschimstix","Cottini":"Kottini",
+"Cottomi":"Kottomi","Montecarbo":"Montekarbo","Sanaconda":"Sanakonda","Kaocto":"Kaokto","Fatalitee":"Fatalitie","Coronospa":"Koronospa","Cupidos":"Kupidos",
+"Micrick":"Mikrick","Crimanzo":"Krimanzo","Chilingel":"Tschilingel","Cryospino":"Kryospino","Chongjian":"Tschongdschian","Baojian":"Baodschian",
+"Mortcha":"Morttscha","Fatalitcha":"Fatalittscha","Ampharos":"Amfaros","Corasonn":"Korasonn","Aerodactyl":"Aerodaktül","Vulpix":"Vulpix",
+"Kicklee":"Kicklie","Seemon":"Siemon","Wingull":"Wingall","Lugia":"Lugia","Eevee":"Iwi","Hypno":"Hüpno","Lithomith":"Litomit","Castellith":"Kastellit",
+"Zacian":"Zatsian","Zamazenta":"Zamazenta","Toxiquak":"Toxikwak","Quajutsu":"Kwadschutsu","Jiutesto":"Dschiutesto"};
+function sayNames(t){
+  return t.replace(/[A-Za-zÄÖÜäöüßéÉ][\wÄÖÜäöüßéÉ:-]*[\wé]/g, w => SAY[w] ?? (w.includes("é") ? w.replace(/é/g, "e") : w));
+}
+function ttsText(t){ return sayNames(t).replace(/(\d) m\b/g, "$1 Meter").replace(/(\d) kg\b/g, "$1 Kilogramm").replace(/(\d) cm\b/g, "$1 Zentimeter"); }
 // Erster Satz allein (schneller Start), danach größere Stücke
 function chunkOwn(lines){ if (!lines.length) return []; return [lines[0], ...chunkLines(lines.slice(1), 180)]; }
 async function ownSpeak(chunks, onLine, onEnd){

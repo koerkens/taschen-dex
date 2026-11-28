@@ -1,6 +1,6 @@
 {
- "version": "1.4.0",
- "notes": "Neu: Der Professor hat jetzt eine eigene Stimme.",
+ "version": "1.4.1",
+ "notes": "Professor spricht Pok\u00e9mon-Namen richtig aus.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 67375,
-   "hash": "eb4616ba6a888968"
+   "size": 70832,
+   "hash": "7a0b06ec52cdb4e8"
   },
   {
    "path": "data/dex.json",
