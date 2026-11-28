@@ -1,16 +1,16 @@
 {
- "version": "1.0.0",
- "notes": "Erste Version",
+ "version": "1.1.0",
+ "notes": "Neu: mehrere Trainer mit eigener Sammlung.",
  "files": [
   {
    "path": "index.html",
-   "size": 2253,
-   "hash": "3e6ed30426fe6e66"
+   "size": 2393,
+   "hash": "f7f7a67f6b257ffd"
   },
   {
    "path": "app.js",
-   "size": 35929,
-   "hash": "687f8bbbe5b30156"
+   "size": 45765,
+   "hash": "c6f02ab557de0471"
   },
   {
    "path": "data/dex.json",
@@ -94,8 +94,8 @@
   },
   {
    "path": "style.css",
-   "size": 15072,
-   "hash": "29d1dc5f26952a37"
+   "size": 17696,
+   "hash": "5bcdf5bb890ce781"
   },
   {
    "path": "vendor/ort-wasm-simd-threaded.mjs",

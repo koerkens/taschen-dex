@@ -26,14 +26,32 @@ const check = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 const fmtDate = t => new Date(t).toLocaleDateString("de-DE", {day:"numeric", month:"long", year:"numeric"});
 const fmtMB = b => (b / 1048576).toLocaleString("de-DE", {maximumFractionDigits: 0}) + " MB";
 function toast(msg){ const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2800); }
-function updatePill(){ $("#pillN").textContent = Object.keys(found).length; }
+function updatePill(){
+  $("#pillN").textContent = Object.keys(found).length;
+  const t = activeTrainer(), chip = $("#trainerChip");
+  if (chip) { chip.hidden = !t; if (t) { chip.querySelector(".av").replaceWith(avatar(t)); chip.querySelector(".tn").textContent = t.name; } }
+}
+
+/* ================= Trainer ================= */
+const TCOLORS = ["#d8432f","#2f7dd8","#3a9a4b","#c48a12","#8a4fd0","#d0528f","#1f9a9a","#6b6f78"];
+let trainers = [], activeId = null;
+const activeTrainer = () => trainers.find(t => t.id === activeId) || null;
+function avatar(t, size = 26){
+  const s = document.createElement("span"); s.className = "av"; s.style.cssText = `--ac:${t.color};width:${size}px;height:${size}px;font-size:${Math.round(size*0.5)}px`;
+  s.textContent = (t.name.trim()[0] || "?").toUpperCase(); return s;
+}
+const avatarHtml = (t, size = 26) => avatar(t, size).outerHTML;
 
 /* ================= Lokaler Speicher (IndexedDB) ================= */
 const store = {
   db: null,
   open(){ return new Promise((res, rej) => {
-    const r = indexedDB.open("taschen-dex", 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore("found", {keyPath: "n"}); r.result.createObjectStore("meta"); };
+    const r = indexedDB.open("taschen-dex", 2);
+    r.onupgradeneeded = e => {
+      const db = r.result;
+      if (e.oldVersion < 1) { db.createObjectStore("found", {keyPath: "n"}); db.createObjectStore("meta"); }
+      if (e.oldVersion < 2) { db.createObjectStore("trainers", {keyPath: "id"}); db.createObjectStore("finds", {keyPath: ["t", "n"]}).createIndex("t", "t"); }
+    };
     r.onsuccess = () => { this.db = r.result; res(); };
     r.onerror = () => rej(r.error);
   }); },
@@ -41,13 +59,41 @@ const store = {
     const t = this.db.transaction(name, mode), s = t.objectStore(name), out = fn(s);
     t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error);
   }); },
-  all(){ return this.tx("found", "readonly", s => s.getAll()); },
-  put(rec){ return this.tx("found", "readwrite", s => s.put(rec)); },
-  del(n){ return this.tx("found", "readwrite", s => s.delete(n)); },
-  clear(){ return this.tx("found", "readwrite", s => s.clear()); }
+  legacy(){ return this.tx("found", "readonly", s => s.getAll()); },
+  clearLegacy(){ return this.tx("found", "readwrite", s => s.clear()); },
+  trainers(){ return this.tx("trainers", "readonly", s => s.getAll()); },
+  putTrainer(t){ return this.tx("trainers", "readwrite", s => s.put(t)); },
+  delTrainer(id){ return this.tx("trainers", "readwrite", s => s.delete(id)); },
+  allFinds(){ return this.tx("finds", "readonly", s => s.getAll()); },
+  finds(t){ return this.tx("finds", "readonly", s => s.index("t").getAll(IDBKeyRange.only(t))); },
+  put(rec){ return this.tx("finds", "readwrite", s => s.put(rec)); },
+  del(t, n){ return this.tx("finds", "readwrite", s => s.delete([t, n])); },
+  delAllOf(t){ return this.tx("finds", "readwrite", s => { const q = s.index("t").openKeyCursor(IDBKeyRange.only(t)); q.onsuccess = () => { const c = q.result; if (c) { s.delete(c.primaryKey); c.continue(); } }; }); },
+  getMeta(k){ return this.tx("meta", "readonly", s => s.get(k)); },
+  setMeta(k, v){ return this.tx("meta", "readwrite", s => s.put(v, k)); }
 };
-async function saveFound(rec){ found[rec.n] = rec; updatePill(); try { await store.put(rec); } catch { toast("Speichern fehlgeschlagen. Ist der Speicher voll?"); } }
-async function removeFound(n){ delete found[n]; updatePill(); try { await store.del(n); } catch {} }
+async function saveFound(rec){
+  rec = {...rec, t: activeId}; found[rec.n] = rec; updatePill();
+  try { await store.put(rec); } catch { toast("Speichern fehlgeschlagen. Ist der Speicher voll?"); }
+}
+async function removeFound(n){ delete found[n]; updatePill(); try { await store.del(activeId, n); } catch {} }
+async function switchTrainer(id){
+  activeId = id; found = {};
+  try { localStorage.setItem("tdex-trainer", id); } catch {}
+  try { await store.setMeta("active", id); (await store.finds(id)).forEach(r => found[r.n] = r); } catch {}
+  updatePill();
+}
+async function createTrainer(name, color){
+  const t = {id: "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim().slice(0, 24), color, created: Date.now()};
+  trainers.push(t); await store.putTrainer(t);
+  if (trainers.length === 1) { // Funde aus der Version ohne Trainer übernehmen
+    try { const old = await store.legacy(); for (const r of old) await store.put({...r, t: t.id}); if (old.length) await store.clearLegacy(); } catch {}
+  }
+  return t;
+}
+async function trainerCounts(){
+  const c = {}; try { (await store.allFinds()).forEach(r => c[r.t] = (c[r.t] || 0) + 1); } catch {} return c;
+}
 
 /* ================= Offline-Installation & Updates ================= */
 const off = {
@@ -293,9 +339,10 @@ function viewStats(){
       <circle cx="75" cy="75" r="${R}" fill="none" stroke="var(--found)" stroke-width="14" stroke-linecap="round" stroke-dasharray="${C*pct} ${C}" transform="rotate(-90 75 75)"/>
       <text x="75" y="82" text-anchor="middle" font-family="ui-monospace,monospace" font-size="20" fill="var(--ink)">${(pct*100).toLocaleString("de-DE",{maximumFractionDigits:1})} %</text>
     </svg>
-    <div><div class="eyebrow">Deine Sammlung</div><div class="big">${got} <span style="font-size:22px;color:var(--muted)">von ${total}</span></div>
+    <div><div class="eyebrow">Sammlung von ${esc(activeTrainer()?.name || "dir")}</div><div class="big">${got} <span style="font-size:22px;color:var(--muted)">von ${total}</span></div>
       <p style="margin:6px 0 0;color:var(--muted)">${got ? `Noch ${total-got} Pokémon fehlen dir.` : "Du hast noch keins entdeckt. Tippe unten auf den roten Knopf und mach ein Foto."}</p></div>
   </div></section>
+  ${trainers.length > 1 ? `<section><div class="sect-h"><h2 style="font-size:18px">Trainer-Rangliste</h2><a href="#trainer" class="btn small">Trainer wechseln</a></div><div class="rank" id="rank"></div></section>` : ""}
   <section><div class="sect-h"><h2 style="font-size:18px">Nach Region</h2></div>
     <div class="gens">${GENR.map(([a,b],i) => { const t = b-a+1, g = D.slice(a-1,b).filter(m => found[m.n]).length;
       return `<a class="gen" href="#dex" data-gen="${i+1}" style="text-decoration:none;color:inherit"><div class="row"><b>${GENNAME[i]}</b><span class="n">${g}/${t}</span></div><div class="eyebrow">Gen ${i+1}</div><div class="bar"><i style="width:${g/t*100}%"></i></div></a>`; }).join("")}</div>
@@ -309,7 +356,7 @@ function viewStats(){
     <div class="line"><span>Version <b>${esc(off.current?.version || "–")}</b>${off.current ? " · offline bereit" : " · noch nicht offline eingerichtet"}</span>
       <button class="btn small" id="bUpd">Nach Updates suchen</button></div>
     <div id="updMsg" style="color:var(--muted);font-size:14px"></div>
-    <div class="line"><span>Sammlung sichern oder auf ein neues Handy übertragen</span>
+    <div class="line"><span>Alle Trainer und Funde sichern oder auf ein neues Handy übertragen</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" id="bExport">Sicherung speichern</button><button class="btn small" id="bImport">Sicherung laden</button></span></div>
     <input type="file" id="inImport" accept="application/json,.json" hidden>
   </section>
@@ -319,6 +366,11 @@ function viewStats(){
 function bindStats(){
   document.querySelectorAll("[data-gen]").forEach(a => a.addEventListener("click", () => { ui.gen = a.dataset.gen; ui.show = "all"; ui.q = ""; saveUi(); }));
   const g = $("[data-show-got]"); g && g.addEventListener("click", () => { ui.show = "got"; ui.gen = "0"; ui.q = ""; ui.type = ""; saveUi(); });
+  const rk = $("#rank");
+  if (rk) trainerCounts().then(c => {
+    const list = [...trainers].sort((a, b) => (c[b.id] || 0) - (c[a.id] || 0));
+    rk.innerHTML = list.map((t, i) => `<a href="#trainer" class="rank-row ${t.id === activeId ? "me" : ""}"><span class="pl">${i+1}.</span>${avatarHtml(t, 30)}<span class="tn">${esc(t.name)}</span><span class="n">${c[t.id] || 0}</span></a>`).join("");
+  });
   const msg = $("#updMsg");
   $("#bUpd").onclick = async () => {
     msg.textContent = "Suche nach Updates …";
@@ -329,8 +381,9 @@ function bindStats(){
     msg.innerHTML = `Version <b>${esc(man.version)}</b> ist verfügbar (${fmtMB(size)}). ${esc(man.notes || "")} <button class="btn small primary" id="bDoUpd">Installieren</button>`;
     $("#bDoUpd").onclick = async () => { scrollTo(0, 0); await runInstall(man); if (off.current?.version === man.version) location.reload(); };
   };
-  $("#bExport").onclick = () => {
-    const blob = new Blob([JSON.stringify({app: "taschen-dex", at: Date.now(), found: Object.values(found)})], {type: "application/json"});
+  $("#bExport").onclick = async () => {
+    let finds = []; try { finds = await store.allFinds(); } catch {}
+    const blob = new Blob([JSON.stringify({app: "taschen-dex", v: 2, at: Date.now(), trainers, finds})], {type: "application/json"});
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "taschen-dex-sicherung.json"; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
@@ -338,8 +391,23 @@ function bindStats(){
   $("#inImport").onchange = async e => {
     const file = e.target.files[0]; e.target.value = ""; if (!file) return;
     try {
-      const j = JSON.parse(await file.text()); if (j.app !== "taschen-dex" || !Array.isArray(j.found)) throw 0;
-      let k = 0; for (const r of j.found) { const n = +r.n; if (n >= 1 && n <= 1025 && !found[n]) { await saveFound({n, at: +r.at || Date.now(), medium: MED[r.medium] ? r.medium : "other", thumb: typeof r.thumb === "string" && r.thumb.startsWith("data:image/") ? r.thumb : null}); k++; } }
+      const j = JSON.parse(await file.text()); if (j.app !== "taschen-dex") throw 0;
+      const clean = r => ({n: +r.n, at: +r.at || Date.now(), medium: MED[r.medium] ? r.medium : "other", thumb: typeof r.thumb === "string" && r.thumb.startsWith("data:image/") ? r.thumb : null});
+      const ok = r => +r.n >= 1 && +r.n <= 1025;
+      let k = 0;
+      if (Array.isArray(j.found)) { // alte Sicherung ohne Trainer: geht an den aktiven Trainer
+        for (const r of j.found) if (ok(r) && !found[+r.n]) { await saveFound(clean(r)); k++; }
+      } else if (Array.isArray(j.trainers) && Array.isArray(j.finds)) {
+        const map = {};
+        for (const t of j.trainers) {
+          const name = String(t.name || "").trim().slice(0, 24); if (!name) continue;
+          const same = trainers.find(x => x.name.toLowerCase() === name.toLowerCase());
+          map[t.id] = same ? same.id : (await createTrainer(name, TCOLORS.includes(t.color) ? t.color : TCOLORS[trainers.length % TCOLORS.length])).id;
+        }
+        const have = new Set((await store.allFinds()).map(r => r.t + ":" + r.n));
+        for (const r of j.finds) { const t = map[r.t]; if (!t || !ok(r) || have.has(t + ":" + +r.n)) continue; await store.put({...clean(r), t}); k++; }
+        await switchTrainer(activeId);
+      } else throw 0;
       toast(`${k} Funde übernommen.`); render();
     } catch { toast("Diese Datei ist keine Taschen-Dex-Sicherung."); }
   };
@@ -385,7 +453,7 @@ function viewResult(){
     <div class="eyebrow">Tippe auf das richtige</div>
     <div class="cands">${c.map((x, i) => { const m = D[x.n-1], got = !!found[x.n];
       return `<button class="cand" data-pick="${x.n}">${spr(x.n)}<span class="info"><span class="nm">${esc(m.de)}</span>
-        <span class="meta" style="display:block">Nr. ${pad(x.n)}${got ? " · schon in deiner Sammlung" : ""}${i===0 && x.p < 0.35 ? " · unsicher" : ""}</span></span>
+        <span class="meta" style="display:block">Nr. ${pad(x.n)}${got ? " · schon gesammelt" : ""}${i===0 && x.p < 0.35 ? " · unsicher" : ""}</span></span>
         <span class="pct">${Math.round(x.p*100)} %</span></button>`; }).join("")}</div>
     <div class="eyebrow" style="margin-top:14px">Gefunden als</div>
     <div class="medrow">${MEDKEYS.map(k => `<button type="button" data-med="${k}" aria-pressed="${scan.medium===k}">${MED[k]}</button>`).join("")}</div>
@@ -473,8 +541,9 @@ function bindScan(){
   if (pq) pq.oninput = e => { scan.pickQ = e.target.value; const r = $("#results"); r.innerHTML = viewResult(); bindScan(); const p = $("#pickQ"); p.focus(); p.setSelectionRange(p.value.length, p.value.length); };
   document.querySelectorAll("[data-pick]").forEach(b => b.onclick = async () => {
     const n = +b.dataset.pick, m = D[n-1];
-    if (found[n]) { toast(`${m.de} ist schon in deiner Sammlung.`); }
-    else { await saveFound({n, at: Date.now(), medium: scan.medium, thumb: scan.thumb}); toast(`Neu entdeckt: ${m.de}!`); }
+    const who = activeTrainer()?.name || "";
+    if (found[n]) { toast(`${m.de} ist schon in der Sammlung von ${who}.`); }
+    else { await saveFound({n, at: Date.now(), medium: scan.medium, thumb: scan.thumb}); toast(`${who} hat ${m.de} entdeckt!`); }
     scan.phase = "idle"; scan.shot = null; scan.cands = null; scan.msg = "";
     location.hash = "mon-" + n;
   });
@@ -482,11 +551,78 @@ function bindScan(){
 }
 ["inPhoto","inVideo","inPick"].forEach(id => $("#" + id).addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (location.hash !== "#scan") location.hash = "scan"; handleFile(f); }));
 
+/* ================= Trainer-Ansichten ================= */
+let newColor = null, editId = null, delId = null;
+function colorPicker(sel){
+  return `<div class="colors" role="radiogroup" aria-label="Farbe">${TCOLORS.map(c => `<button type="button" class="col" role="radio" aria-checked="${c===sel}" data-col="${c}" style="--ac:${c}" aria-label="Farbe"></button>`).join("")}</div>`;
+}
+function viewWelcome(){
+  newColor = newColor || TCOLORS[0];
+  return `<div class="welcome">
+    <div class="lens big-lens" aria-hidden="true"></div>
+    <h1>Willkommen, Trainer!</h1>
+    <p>Wie heißt du? Jeder Trainer hat seine eigene Sammlung. Weitere Trainer, zum Beispiel für Geschwister, kannst du später hinzufügen.</p>
+    <form id="fNew" class="newtr" autocomplete="off">
+      <label class="eyebrow" for="tName">Dein Trainername</label>
+      <input id="tName" maxlength="24" placeholder="z. B. Mia" required>
+      <div class="eyebrow">Deine Farbe</div>${colorPicker(newColor)}
+      <button class="btn primary" type="submit">Los geht's</button>
+    </form></div>`;
+}
+function viewTrainers(){
+  newColor = newColor || TCOLORS.find(c => !trainers.some(t => t.color === c)) || TCOLORS[trainers.length % TCOLORS.length];
+  return `<a class="back" href="#dex">← Zurück</a>
+  <h1 style="font-size:24px;margin:6px 0 2px">Trainer</h1>
+  <p style="margin:0 0 12px;color:var(--muted)">Tippe auf einen Trainer, um mit seiner Sammlung weiterzuspielen.</p>
+  <div class="trlist" id="trList">${trainers.map(t => `
+    <div class="tr ${t.id === activeId ? "me" : ""}">
+      ${editId === t.id ? `<form class="tredit" data-edit="${t.id}">${avatarHtml(t, 40)}<input name="nm" maxlength="24" value="${esc(t.name)}" required aria-label="Neuer Name"><button class="btn small primary">Speichern</button></form>`
+      : `<button class="trpick" data-use="${t.id}">${avatarHtml(t, 40)}<span class="info"><span class="tn">${esc(t.name)}</span><span class="meta" data-cnt="${t.id}">…</span></span>${t.id === activeId ? `<span class="tag new">Aktiv</span>` : ""}</button>
+        <div class="tracts"><button class="btn small" data-ren="${t.id}">Umbenennen</button>${trainers.length > 1 ? `<button class="btn small" data-del="${t.id}">${delId === t.id ? "Wirklich löschen? Alle Funde weg!" : "Löschen"}</button>` : ""}</div>`}
+    </div>`).join("")}</div>
+  <h2 style="font-size:18px;margin:20px 0 8px">Neuen Trainer hinzufügen</h2>
+  <form id="fNew" class="newtr box" autocomplete="off">
+    <label class="eyebrow" for="tName">Name</label>
+    <input id="tName" maxlength="24" placeholder="z. B. Ben" required>
+    <div class="eyebrow">Farbe</div>${colorPicker(newColor)}
+    <button class="btn primary" type="submit">Trainer anlegen</button>
+  </form>`;
+}
+function bindTrainerForms(onCreated){
+  document.querySelectorAll("[data-col]").forEach(b => b.onclick = () => { newColor = b.dataset.col; document.querySelectorAll("[data-col]").forEach(x => x.setAttribute("aria-checked", x === b)); });
+  const f = $("#fNew");
+  if (f) f.onsubmit = async e => {
+    e.preventDefault(); const name = $("#tName").value.trim(); if (!name) return;
+    if (trainers.some(t => t.name.toLowerCase() === name.toLowerCase())) { toast("Diesen Namen gibt es schon."); return; }
+    const t = await createTrainer(name, newColor); newColor = null; await switchTrainer(t.id); onCreated(t);
+  };
+}
+function bindTrainers(){
+  bindTrainerForms(t => { toast(`Hallo ${t.name}! Viel Spaß beim Sammeln.`); location.hash = "dex"; });
+  trainerCounts().then(c => document.querySelectorAll("[data-cnt]").forEach(el => { const k = c[el.dataset.cnt] || 0; el.textContent = `${k} von 1025 entdeckt`; }));
+  document.querySelectorAll("[data-use]").forEach(b => b.onclick = async () => { await switchTrainer(b.dataset.use); delId = editId = null; toast(`Jetzt sammelt ${activeTrainer().name}.`); location.hash = "dex"; });
+  document.querySelectorAll("[data-ren]").forEach(b => b.onclick = () => { editId = b.dataset.ren; delId = null; render(); $("[data-edit] input")?.focus(); });
+  document.querySelectorAll("[data-edit]").forEach(f => f.onsubmit = async e => {
+    e.preventDefault(); const t = trainers.find(x => x.id === f.dataset.edit), nm = f.nm.value.trim().slice(0, 24);
+    if (nm && t) { t.name = nm; await store.putTrainer(t); updatePill(); } editId = null; render();
+  });
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
+    const id = b.dataset.del;
+    if (delId !== id) { delId = id; editId = null; render(); return; }
+    trainers = trainers.filter(t => t.id !== id); await store.delTrainer(id); await store.delAllOf(id); delId = null;
+    if (id === activeId) await switchTrainer(trainers[0].id);
+    render();
+  });
+}
+
 /* ================= Router ================= */
 let lastRoute = "";
 function render(){
   if (!D) return;
   const h = location.hash.slice(1) || "dex", v = $("#view"), m = /^mon-(\d+)$/.exec(h);
+  const noTrainer = !activeTrainer();
+  document.body.classList.toggle("onboarding", noTrainer);
+  if (noTrainer) { stopCam(); v.innerHTML = viewWelcome(); bindTrainerForms(t => { toast(`Hallo ${t.name}! Viel Spaß beim Sammeln.`); lastRoute = ""; location.hash = "dex"; render(); }); lastRoute = "welcome"; return; }
   const tab = m ? "dex" : (["scan","sammlung"].includes(h) ? h : "dex");
   document.querySelectorAll(".tab").forEach(t => { if (t.dataset.tab === tab) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current"); });
   if (h !== "scan") stopCam();
@@ -494,6 +630,7 @@ function render(){
   if (m) { v.innerHTML = viewMon(+m[1]); bindMon(+m[1]); }
   else if (h === "scan") { v.innerHTML = viewScan(); bindScan(); }
   else if (h === "sammlung") { v.innerHTML = viewStats(); bindStats(); }
+  else if (h === "trainer") { v.innerHTML = viewTrainers(); bindTrainers(); }
   else { if (same && $("#grid")) { fillGrid(); return; } v.innerHTML = viewDex(); bindDex(); }
   let sy = 0; try { sy = +sessionStorage.getItem("tdex-y") || 0; } catch {}
   scrollTo(0, same ? y : (h === "dex" ? sy : 0));
@@ -505,7 +642,13 @@ addEventListener("hashchange", render);
 /* ================= Start ================= */
 (async () => {
   if ("serviceWorker" in navigator) { try { await navigator.serviceWorker.register("sw.js"); } catch {} }
-  try { await store.open(); (await store.all()).forEach(r => found[r.n] = r); } catch { toast("Lokaler Speicher nicht verfügbar. Funde werden nicht gespeichert."); }
+  try {
+    await store.open(); trainers = (await store.trainers()).sort((a, b) => a.created - b.created);
+    let id = null; try { id = localStorage.getItem("tdex-trainer"); } catch {}
+    if (!trainers.some(t => t.id === id)) id = await store.getMeta("active").catch(() => null);
+    if (!trainers.some(t => t.id === id)) id = trainers[0]?.id || null;
+    if (id) await switchTrainer(id);
+  } catch { toast("Lokaler Speicher nicht verfügbar. Funde werden nicht gespeichert."); }
   updatePill();
   off.current = await off.localManifest().catch(() => null);
   if (!off.current) { try { off.manifest = await off.remoteManifest(); } catch {} }
