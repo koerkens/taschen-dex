@@ -1,6 +1,6 @@
 {
- "version": "1.4.1",
- "notes": "Professor spricht Pok\u00e9mon-Namen richtig aus.",
+ "version": "1.4.2",
+ "notes": "Professor klingt \u00e4lter (einstellbar: Alter normal / alt / sehr alt).",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 70832,
-   "hash": "7a0b06ec52cdb4e8"
+   "size": 72630,
+   "hash": "e54c7f63f1319674"
   },
   {
    "path": "data/dex.json",

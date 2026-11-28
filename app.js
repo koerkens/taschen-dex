@@ -392,6 +392,25 @@ function chunkLines(lines, max = 260){
 }
 /* Eigene Professor-Stimme (läuft in tts-worker.js) */
 const OWN_LS = {ruhig: 1.0, normal: 0.85, schnell: 0.74}, OWN_RATE = {normal: 1.0, tief: 0.9, "sehr tief": 0.82};
+// Altersklang: tiefer und langsamer abspielen, leichtes Zittern (Vibrato + Tremolo), weicherer Klang
+const OWN_AGE = {
+  normal:     {rate: 1.0,  vib: 0,  trem: 0,    lp: 0,    pause: 0.15},
+  alt:        {rate: 0.94, vib: 14, trem: 0.06, lp: 4800, pause: 0.25},
+  "sehr alt": {rate: 0.9,  vib: 24, trem: 0.1,  lp: 3800, pause: 0.35}
+};
+function ageChain(ctx, cfg){
+  // gemeinsame Effektkette für alle Stücke einer Erklärung
+  let input = ctx.destination;
+  if (cfg.lp) { const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = cfg.lp; f.Q.value = 0.5; f.connect(input); input = f; }
+  if (cfg.trem) {
+    const g = ctx.createGain(); g.gain.value = 1 - cfg.trem; g.connect(input);
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 5.2; const d = ctx.createGain(); d.gain.value = cfg.trem;
+    lfo.connect(d); d.connect(g.gain); lfo.start(); input = g; own.lfos.push(lfo);
+  }
+  let vib = null;
+  if (cfg.vib) { const lfo = ctx.createOscillator(); lfo.frequency.value = 5.6; vib = ctx.createGain(); vib.gain.value = cfg.vib; lfo.connect(vib); lfo.start(); own.lfos.push(lfo); }
+  return {input, vib};
+}
 const own = {worker: null, pending: new Map(), id: 0, ctx: null, sources: [], failed: false};
 const useOwnVoice = () => profPref("engine", "own") === "own" && !own.failed && !!off.current;
 function ownWorker(){
@@ -437,23 +456,27 @@ async function ownSpeak(chunks, onLine, onEnd){
   const tok = prof.token;
   if (!own.ctx || own.ctx.state === "closed") own.ctx = new (window.AudioContext || window.webkitAudioContext)();
   const ctx = own.ctx; ctx.resume().catch(() => {});
-  const rate = OWN_RATE[profPref("pitch", "tief")] ?? 0.9, ls = OWN_LS[profPref("rate", "normal")] ?? 0.85;
+  const age = OWN_AGE[profPref("age", "alt")] ?? OWN_AGE.alt;
+  const rate = (OWN_RATE[profPref("pitch", "tief")] ?? 0.9) * age.rate, ls = OWN_LS[profPref("rate", "normal")] ?? 0.85;
+  own.lfos = own.lfos || []; const chain = ageChain(ctx, age);
   own.sources = []; let t = 0;
   let next = ownCall({type: "synth", text: ttsText(chunks[0]), lengthScale: ls});
   for (let i = 0; i < chunks.length; i++) {
     const audio = await next; if (tok !== prof.token) return;
     if (i + 1 < chunks.length) next = ownCall({type: "synth", text: ttsText(chunks[i+1]), lengthScale: ls});
     const buf = ctx.createBuffer(1, audio.length, 22050); buf.copyToChannel(audio, 0);
-    const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.connect(ctx.destination);
+    const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.connect(chain.input);
+    if (chain.vib && src.detune) chain.vib.connect(src.detune);
     t = Math.max(t, ctx.currentTime + 0.03); src.start(t); own.sources.push(src);
     const k = i; setTimeout(() => tok === prof.token && onLine?.(k), Math.max(0, (t - ctx.currentTime) * 1000));
-    t += buf.duration / rate + 0.15;
+    t += buf.duration / rate + age.pause;
   }
-  setTimeout(() => { if (tok === prof.token) { prof.speaking = false; onEnd?.(); } }, Math.max(0, (t - ctx.currentTime) * 1000));
+  setTimeout(() => { if (tok === prof.token) { prof.speaking = false; (own.lfos || []).forEach(o => { try { o.stop(); } catch {} }); own.lfos = []; onEnd?.(); } }, Math.max(0, (t - ctx.currentTime) * 1000));
 }
 function profStop(){
   prof.token++; prof.speaking = false; try { synth?.cancel(); } catch {}
   own.sources.forEach(s => { try { s.stop(); } catch {} }); own.sources = [];
+  (own.lfos || []).forEach(o => { try { o.stop(); } catch {} }); own.lfos = [];
   const b = $("#bProf"); if (b) b.classList.remove("on");
 }
 function profSpeak(lines, onLine, onEnd, onFail){
@@ -647,7 +670,8 @@ function viewStats(){
       <span style="display:flex;gap:6px;flex-wrap:wrap;min-width:0"><select id="selVoice" style="max-width:220px"></select></span></div>
     <div class="line"><span>Tempo und Stimmlage</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><select id="selRate" aria-label="Tempo">${Object.keys(PROF_RATE).map(k => `<option ${profPref("rate","normal")===k?"selected":""}>${k}</option>`).join("")}</select>
-      <select id="selPitch" aria-label="Stimmlage">${Object.keys(PROF_PITCH).map(k => `<option ${profPref("pitch","tief")===k?"selected":""}>${k}</option>`).join("")}</select></span></div>
+      <select id="selPitch" aria-label="Stimmlage">${Object.keys(PROF_PITCH).map(k => `<option ${profPref("pitch","tief")===k?"selected":""}>${k}</option>`).join("")}</select>
+      <select id="selAge" aria-label="Alter der Stimme">${Object.keys(OWN_AGE).map(k => `<option value="${k}" ${profPref("age","alt")===k?"selected":""}>Alter: ${k}</option>`).join("")}</select></span></div>
     <p class="prof-note" id="sysNote" style="margin:0">Du hörst eine Frauenstimme? Dann stell im Handy eine männliche deutsche Stimme ein. Samsung: Einstellungen → Allgemeine Verwaltung → Text-zu-Sprache → beim bevorzugten Modul auf das Zahnrad → Deutsch → männliche Stimme wählen. Andere Android-Handys: Einstellungen → Bedienungshilfen → Text-in-Sprache. Danach die App einmal schließen und neu öffnen.</p>
     <div class="line"><span>Alle Trainer und Funde sichern oder auf ein neues Handy übertragen</span>
       <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" id="bExport">Sicherung speichern</button><button class="btn small" id="bImport">Sicherung laden</button></span></div>
@@ -677,6 +701,7 @@ function bindStats(){
   syncEngine();
   $("#selRate").onchange = e => { try { localStorage.setItem("tdex-rate", e.target.value); } catch {} };
   $("#selPitch").onchange = e => { try { localStorage.setItem("tdex-pitch", e.target.value); } catch {} };
+  $("#selAge").onchange = e => { try { localStorage.setItem("tdex-age", e.target.value); } catch {} };
   $("#bVoiceTest").onclick = () => { const b = $("#bVoiceTest"); b.textContent = "Moment …";
     profSpeak([`Hallo ${activeTrainer()?.name || ""}! Ich bin der Professor. Ich erkläre dir alle Pokémon.`], () => { b.textContent = "Probe hören"; }, () => { b.textContent = "Probe hören"; }); };
   const msg = $("#updMsg");
