@@ -395,13 +395,14 @@ const OWN_LS = {ruhig: 1.0, normal: 0.85, schnell: 0.74}, OWN_RATE = {normal: 1.
 // Altersklang: tiefer und langsamer abspielen, leichtes Zittern (Vibrato + Tremolo), weicherer Klang
 const OWN_AGE = {
   normal:     {rate: 1.0,  vib: 0,  trem: 0,    lp: 0,    pause: 0.15},
-  erfahren:   {rate: 0.93, vib: 0,  trem: 0,    lp: 6500, warm: 5, pause: 0.32},
+  erfahren:   {rate: 0.97, vib: 0,  trem: 0,    lp: 0, warm: 2, presence: 3, pause: 0.3},
   alt:        {rate: 0.94, vib: 14, trem: 0.06, lp: 4800, pause: 0.25},
   "sehr alt": {rate: 0.9,  vib: 24, trem: 0.1,  lp: 3800, pause: 0.35}
 };
 function ageChain(ctx, cfg){
   // gemeinsame Effektkette für alle Stücke einer Erklärung
   let input = ctx.destination;
+  if (cfg.presence) { const pz = ctx.createBiquadFilter(); pz.type = "peaking"; pz.frequency.value = 3000; pz.Q.value = 0.8; pz.gain.value = cfg.presence; pz.connect(input); input = pz; }
   if (cfg.warm) { const w = ctx.createBiquadFilter(); w.type = "lowshelf"; w.frequency.value = 220; w.gain.value = cfg.warm; w.connect(input); input = w; }
   if (cfg.lp) { const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = cfg.lp; f.Q.value = 0.5; f.connect(input); input = f; }
   if (cfg.trem) {

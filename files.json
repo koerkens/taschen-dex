@@ -1,6 +1,6 @@
 {
- "version": "1.4.3",
- "notes": "Professor klingt erfahrener: ruhig, tief und warm.",
+ "version": "1.4.4",
+ "notes": "Professor klingt klarer.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 72882,
-   "hash": "64eafddf43168bc0"
+   "size": 73079,
+   "hash": "e295f3dd35fb20f6"
   },
   {
    "path": "data/dex.json",
