@@ -20,7 +20,7 @@ Die App gibt es auch als Android-App, in der alles schon eingebaut ist: **https:
 3. Für das Kind freigeben: Einstellungen → Profile & Familienbibliothek → Kind → „Inhalte hinzufügen“ → Apps → Taschen-Dex.
 4. Beim ersten Öffnen die Kamera erlauben.
 
-Gebaut wird die App automatisch von GitHub Actions (`.github/workflows/apk.yml`, Capacitor-Hülle in `apk/`), sobald ein Tag `apk-…` hochgeladen wird. `apk/debug.keystore` ist ein bewusst öffentlicher Schlüssel, damit neue Versionen über die alte installiert werden können.
+Gebaut wird die App automatisch von GitHub Actions (`.github/workflows/apk.yml`, Capacitor-Hülle in `apk/`), sobald sich `apk/release.txt` ändert. `apk/debug.keystore` ist ein bewusst öffentlicher Schlüssel, damit neue Versionen über die alte installiert werden können.
 
 ## So funktioniert die Erkennung
 

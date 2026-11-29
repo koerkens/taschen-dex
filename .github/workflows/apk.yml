@@ -1,9 +1,10 @@
 # Baut die Android-App (APK) für Fire-Tablets und andere Android-Geräte.
-# Start: ein Tag "apk-…" hochladen (z. B. apk-1.5.1) oder per Hand unter "Actions".
+# Start: apk/release.txt ändern und hochladen, oder per Hand unter "Actions" → "Run workflow".
 name: Android-App bauen
 on:
   push:
-    tags: ["apk-*"]
+    branches: [main]
+    paths: ["apk/release.txt"]
   workflow_dispatch:
 permissions:
   contents: write
@@ -35,5 +36,5 @@ jobs:
         run: |
           cp apk/android/app/build/outputs/apk/debug/app-debug.apk taschen-dex.apk
           VER=$(python3 -c "import json;print(json.load(open('files.json'))['version'])")
-          TAG="${GITHUB_REF_NAME}"; [ "${GITHUB_REF_TYPE}" = "tag" ] || TAG="apk-$VER-run$GITHUB_RUN_NUMBER"
+          TAG="apk-$VER-$GITHUB_RUN_NUMBER"
           gh release create "$TAG" taschen-dex.apk --title "Taschen-Dex $VER (Android)" --notes "Android-App für Fire-Tablets und andere Android-Geräte. Version $VER." --latest
