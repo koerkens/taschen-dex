@@ -16,7 +16,12 @@ let D = null, TYPES = {};
 const NATIVE = !!(window.Capacitor?.isNativePlatform?.() || window.Capacitor?.getPlatform?.() === "android" || window.androidBridge);
 const APK_URL = "https://github.com/koerkens/taschen-dex/releases/latest";
 // Fester Trainer über den Link, z. B. …/taschen-dex/?trainer=Ben – dann gibt es keine Namensabfrage
-const LINK_TRAINER = (() => { try { return (new URLSearchParams(location.search).get("trainer") || "").trim().slice(0, 24); } catch { return ""; } })();
+// Zwei Schreibweisen: …/taschen-dex/#trainer=Ben (stört den Amazon-Kinderfilter nicht) oder …/?trainer=Ben
+const LINK_TRAINER = (() => { try {
+  const h = /^#trainer=([^&]*)/i.exec(location.hash);
+  return decodeURIComponent((h ? h[1] : new URLSearchParams(location.search).get("trainer")) || "").replace(/\+/g, " ").trim().slice(0, 24);
+} catch { return ""; } })();
+const routeOf = () => { const h = location.hash.slice(1); return !h || /^trainer=/i.test(h) ? "dex" : h; };
 let found = {};
 const ui = {q:"", gen:"0", type:"", show:"all"};
 try { Object.assign(ui, JSON.parse(localStorage.getItem("tdex-ui") || "{}")); } catch {}
@@ -1017,7 +1022,7 @@ function bindTrainers(){
 let lastRoute = "";
 function render(){
   if (!D) return;
-  const h = location.hash.slice(1) || "dex", v = $("#view"), m = /^mon-(\d+)$/.exec(h);
+  const h = routeOf(), v = $("#view"), m = /^mon-(\d+)$/.exec(h);
   const noTrainer = !activeTrainer();
   document.body.classList.toggle("onboarding", noTrainer);
   if (noTrainer) { stopCam(); v.innerHTML = viewWelcome(); bindTrainerForms(t => { toast(`Hallo ${t.name}! Viel Spaß beim Sammeln.`); lastRoute = ""; location.hash = "dex"; render(); }); lastRoute = "welcome"; return; }
@@ -1035,7 +1040,7 @@ function render(){
   scrollTo(0, same ? y : (h === "dex" ? sy : 0));
   lastRoute = h;
 }
-addEventListener("scroll", () => { if ((location.hash.slice(1) || "dex") === "dex") try { sessionStorage.setItem("tdex-y", scrollY); } catch {} }, {passive: true});
+addEventListener("scroll", () => { if (routeOf() === "dex") try { sessionStorage.setItem("tdex-y", scrollY); } catch {} }, {passive: true});
 addEventListener("hashchange", render);
 
 /* ================= Start ================= */

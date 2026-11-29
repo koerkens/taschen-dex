@@ -1,6 +1,6 @@
 {
- "version": "1.7.2",
- "notes": "Reparatur: startet wieder im Kinder-Browser.",
+ "version": "1.7.3",
+ "notes": "Trainer-Link auch als #trainer=Name.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 78989,
-   "hash": "2772e2e002dadabc"
+   "size": 79271,
+   "hash": "c63a231f5f2fc0d4"
   },
   {
    "path": "data/dex.json",
