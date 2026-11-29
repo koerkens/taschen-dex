@@ -1059,7 +1059,7 @@ addEventListener("hashchange", render);
     }
   } catch {}
   updatePill();
-  try { const j = await dex; D = j.mons; TYPES = j.types; render(); }
+  try { const j = await dex; D = j.mons; TYPES = j.types; render(); window.__tdexStarted = true; }
   catch { $("#view").innerHTML = `<p class="empty">Die Pokémon-Daten konnten nicht geladen werden. Verbinde dich einmal mit dem Internet und öffne die App neu.</p>`; }
   off.current = NATIVE ? await fetch("files.json").then(r => r.json()).catch(() => null) : await off.localManifest().catch(() => null);
   renderSetup();

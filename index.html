@@ -37,6 +37,25 @@
 <input type="file" id="inVideo" accept="video/*" capture="environment" hidden>
 <input type="file" id="inPick" accept="image/*,video/*" hidden>
 
+<script>
+/* Startet die App nicht, zeigt diese Hilfe den Grund an (statt eines leeren Bildschirms). */
+(function(){
+  var errs = [];
+  function show(){
+    var v = document.getElementById("view"); if (!v || window.__tdexStarted) return;
+    var info = [];
+    try { info.push("Speicher: " + (window.indexedDB ? "ja" : "nein")); } catch (e) { info.push("Speicher: gesperrt"); }
+    info.push("Hintergrunddienst: " + (navigator.serviceWorker && navigator.serviceWorker.controller ? "aktiv" : "aus"));
+    info.push("Online: " + (navigator.onLine ? "ja" : "nein"));
+    v.innerHTML = '<div class="box" style="margin-top:12px"><b>Taschen-Dex startet gerade nicht.</b><p style="margin:6px 0 0">Bitte die Seite schließen und neu öffnen. Falls das nicht hilft, mach ein Foto von diesem Kasten.</p>' +
+      '<p style="margin:8px 0 0;font:12px ui-monospace,monospace;color:var(--muted);word-break:break-word"></p></div>';
+    v.querySelector("p:last-child").textContent = (errs.join(" | ") || "kein Fehler gemeldet") + " · " + info.join(", ") + " · " + navigator.userAgent;
+  }
+  window.addEventListener("error", function(e){ errs.push(String(e.message || e.type) + (e.filename ? " @" + e.filename.split("/").pop() + ":" + e.lineno : "")); setTimeout(show, 300); }, true);
+  window.addEventListener("unhandledrejection", function(e){ errs.push("Promise: " + String(e.reason && (e.reason.message || e.reason))); });
+  setTimeout(show, 12000);
+})();
+</script>
 <script src="vendor/ort.wasm.min.js"></script>
 <script src="app.js"></script>
 </body>

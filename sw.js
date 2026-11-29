@@ -3,9 +3,10 @@
    Ausnahme: Wenn dieser Service Worker selbst erneuert wird, bringt er die App
    einmalig auf den neuesten Stand (nur geänderte Dateien). So kommen Reparaturen
    auch bei einer App an, die sich nicht mehr öffnen lässt. */
-const SW_VERSION = 3;
-// Diese Kopfzeilen schalten "crossOriginIsolated" frei: Dann darf die KI mehrere Prozessorkerne nutzen.
-function isolated(resp){
+const SW_VERSION = 4;
+// v4: keine COOP/COEP-Kopfzeilen mehr – der Amazon-Kinder-Browser startet die App damit nicht.
+function isolated(resp){ return resp; }
+function isolatedUnused(resp){
   if (!resp || resp.status === 0 || resp.type === "opaque") return resp;
   const h = new Headers(resp.headers);
   h.set("Cross-Origin-Embedder-Policy", "require-corp");

@@ -1,16 +1,16 @@
 {
- "version": "1.7.1",
- "notes": "Trainer per Link, ohne Namensabfrage im Kinder-Browser.",
+ "version": "1.7.2",
+ "notes": "Reparatur: startet wieder im Kinder-Browser.",
  "files": [
   {
    "path": "index.html",
-   "size": 2393,
-   "hash": "f7f7a67f6b257ffd"
+   "size": 3847,
+   "hash": "db469dbcd3f90b3b"
   },
   {
    "path": "app.js",
-   "size": 78960,
-   "hash": "a1e5179a2ae37e18"
+   "size": 78989,
+   "hash": "2772e2e002dadabc"
   },
   {
    "path": "data/dex.json",
