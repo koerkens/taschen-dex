@@ -1,6 +1,6 @@
 {
  "version": "1.8.0",
- "notes": "Neu: Living Dex mit Projekten, Abhaken und Fundorten.",
+ "notes": "Neu: Living Dex mit Boxen, Formen, Shiny, Abzeichen, Tauschliste und Notizen.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 100218,
-   "hash": "2e8eb58248c031b5"
+   "size": 114315,
+   "hash": "a47a73a337980d5f"
   },
   {
    "path": "data/dex.json",
@@ -23,14 +23,49 @@
    "hash": "816ccb248bd54751"
   },
   {
+   "path": "data/forms.json",
+   "size": 19264,
+   "hash": "867535238cd19c04"
+  },
+  {
+   "path": "data/fsheet0.png",
+   "size": 235819,
+   "hash": "79efccf302adae99"
+  },
+  {
+   "path": "data/fsheet1.png",
+   "size": 247331,
+   "hash": "76f3431bbfa4fae3"
+  },
+  {
+   "path": "data/fsheet2.png",
+   "size": 87838,
+   "hash": "977ec8ac1996b2ef"
+  },
+  {
+   "path": "data/fshiny0.png",
+   "size": 237059,
+   "hash": "a20d4258bfdff048"
+  },
+  {
+   "path": "data/fshiny1.png",
+   "size": 247200,
+   "hash": "13c3c38e60aad021"
+  },
+  {
+   "path": "data/fshiny2.png",
+   "size": 65633,
+   "hash": "07d9b400c1de8822"
+  },
+  {
    "path": "data/fundorte.json",
    "size": 595780,
    "hash": "f0afec4519348fbf"
   },
   {
    "path": "data/living.json",
-   "size": 76213,
-   "hash": "5d42f46567470a78"
+   "size": 76527,
+   "hash": "fe71e15028acb8a5"
   },
   {
    "path": "data/medium.json",
@@ -93,6 +128,51 @@
    "hash": "46e229f14332f355"
   },
   {
+   "path": "data/shiny0.png",
+   "size": 255331,
+   "hash": "75b4905408af5f8a"
+  },
+  {
+   "path": "data/shiny1.png",
+   "size": 231627,
+   "hash": "9958d0115f9aaf8e"
+  },
+  {
+   "path": "data/shiny2.png",
+   "size": 250028,
+   "hash": "0e4f596103386c86"
+  },
+  {
+   "path": "data/shiny3.png",
+   "size": 257732,
+   "hash": "cf5e7031f5bf0f56"
+  },
+  {
+   "path": "data/shiny4.png",
+   "size": 252709,
+   "hash": "d0da852bcb033fd5"
+  },
+  {
+   "path": "data/shiny5.png",
+   "size": 287692,
+   "hash": "5ed4503b4e86387d"
+  },
+  {
+   "path": "data/shiny6.png",
+   "size": 322237,
+   "hash": "3980c6fccff06497"
+  },
+  {
+   "path": "data/shiny7.png",
+   "size": 316357,
+   "hash": "44b7294937d2a075"
+  },
+  {
+   "path": "data/shiny8.png",
+   "size": 7111,
+   "hash": "54ee288c819383e6"
+  },
+  {
    "path": "data/vocab.json",
    "size": 287384,
    "hash": "8396eba4df98e214"
@@ -124,8 +204,8 @@
   },
   {
    "path": "style.css",
-   "size": 22182,
-   "hash": "a71096019319cb2e"
+   "size": 24288,
+   "hash": "05fdf565cbce6ff6"
   },
   {
    "path": "tts-worker.js",

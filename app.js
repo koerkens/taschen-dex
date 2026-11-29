@@ -106,7 +106,7 @@ function mirrorSave(){
   mirrorTimer = setTimeout(async () => { try {
     const all = await store.allFinds();
     const pr = []; // Living-Dex-Projekte aller Trainer
-    for (const t of trainers) { let ps = null; try { ps = await store.getMeta("projects:" + t.id); } catch {} (ps || []).forEach(x => pr.push([t.id, x.id, x.kind, x.ref, x.name || "", x.created, bitsEncode(x.have || [])])); }
+    for (const t of trainers) { let ps = null; try { ps = await store.getMeta("projects:" + t.id); } catch {} (ps || []).forEach(x => { const hv = x.have || []; pr.push([t.id, x.id, x.kind, x.ref, x.name || "", x.created, bitsEncode(hv.filter(k => typeof k === "number")), hv.filter(k => typeof k === "string").join(","), (x.forms ? 1 : 0) + (x.shiny ? 2 : 0)]); }); }
     const v = encodeURIComponent(JSON.stringify({a: activeId, t: trainers.map(t => [t.id, t.name, t.color, t.created, bitsEncode(all.filter(r => r.t === t.id).map(r => r.n))]), p: pr}));
     try { localStorage.setItem(MIRROR, v); } catch {}
     if (v.length < 3800) document.cookie = `${MIRROR}=${v}; max-age=31536000; path=/; SameSite=Lax` + (location.protocol === "https:" ? "; Secure" : "");
@@ -126,7 +126,7 @@ async function mirrorRestore(){
     for (const n of bitsDecode(bits || "")) await store.put({t: t.id, n, at: Date.now(), medium: "other", thumb: null});
   }
   trainers.sort((a, b) => a.created - b.created);
-  if (Array.isArray(d.p)) { const by = {}; for (const [tid, id, kind, ref, name, created, bits] of d.p) (by[tid] = by[tid] || []).push({id, kind, ref, name, created, have: bitsDecode(bits || "")});
+  if (Array.isArray(d.p)) { const by = {}; for (const [tid, id, kind, ref, name, created, bits, fk, fl] of d.p) (by[tid] = by[tid] || []).push({id, kind, ref, name, created, have: bitsDecode(bits || "").concat(fk ? String(fk).split(",").filter(Boolean) : []), forms: !!(fl & 1), shiny: !!(fl & 2)});
     for (const tid in by) { try { if (!(await store.getMeta("projects:" + tid))) await store.setMeta("projects:" + tid, by[tid]); } catch {} } }
   const id = trainers.some(t => t.id === d.a) ? d.a : trainers[0]?.id; if (id) await switchTrainer(id);
   return trainers.length > 0;
@@ -826,7 +826,9 @@ function bindStats(){
   };
   if ($("#bExport")) $("#bExport").onclick = async () => {
     let finds = []; try { finds = await store.allFinds(); } catch {}
-    const blob = new Blob([JSON.stringify({app: "taschen-dex", v: 2, at: Date.now(), trainers, finds})], {type: "application/json"});
+    const meta = {};
+    for (const t of trainers) { try { meta["projects:" + t.id] = await store.getMeta("projects:" + t.id); meta["notes:" + t.id] = await store.getMeta("notes:" + t.id); } catch {} }
+    const blob = new Blob([JSON.stringify({app: "taschen-dex", v: 3, at: Date.now(), trainers, finds, meta})], {type: "application/json"});
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "taschen-dex-sicherung.json"; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
@@ -849,6 +851,12 @@ function bindStats(){
         }
         const have = new Set((await store.allFinds()).map(r => r.t + ":" + r.n));
         for (const r of j.finds) { const t = map[r.t]; if (!t || !ok(r) || have.has(t + ":" + +r.n)) continue; await store.put({...clean(r), t}); k++; }
+        if (j.meta && typeof j.meta === "object") for (const [oldId, newId] of Object.entries(map)) { // Living-Dex-Projekte und Notizen
+          const pr = j.meta["projects:" + oldId], no = j.meta["notes:" + oldId];
+          if (Array.isArray(pr)) { const cur = (await store.getMeta("projects:" + newId)) || []; const ids = new Set(cur.map(x => x.id));
+            for (const x of pr) if (x && x.id && !ids.has(x.id) && KINDS[x.kind]) cur.push({id: String(x.id), kind: x.kind, ref: +x.ref || 0, name: String(x.name || "").slice(0, 30), created: +x.created || Date.now(), have: (x.have || []).filter(k => typeof k === "number" ? k >= 1 && k <= 1025 : /^[fg]\d+$/.test(k)), forms: !!x.forms, shiny: !!x.shiny});
+            await store.setMeta("projects:" + newId, cur); }
+          if (no && typeof no === "object") { const cur = (await store.getMeta("notes:" + newId)) || {}; for (const [k, v] of Object.entries(no)) if (!cur[k] && typeof v === "string") cur[k] = v.slice(0, 300); await store.setMeta("notes:" + newId, cur); } }
         await switchTrainer(activeId);
       } else throw 0;
       toast(`${k} Funde übernommen.`); render();
@@ -1060,48 +1068,138 @@ function bindTrainers(){
 }
 
 /* ================= Living Dex ================= */
-// Projekte pro Trainer: ein Spiel, eine Generation, eine Region oder alle Pokémon. Abgehakt wird, was man im Spiel schon hat.
-const LD = {data: null, fund: null, loading: null, projects: []};
+// Projekte pro Trainer: Spiel, Generation, Region oder alle Pokémon – optional mit Formen und/oder als Shiny-Dex.
+// Einträge sind Zahlen (Pokémon-Nummer) oder Schlüssel für Formen ("f10091" = Alola-Rattfratz, "g3" = Bisaflor ♀).
+const LD = {data: null, fund: null, forms: null, formsBy: {}, formByK: {}, loading: null, projects: [], notes: {}};
 function loadLiving(){
-  if (!LD.loading) LD.loading = Promise.all([fetch("data/living.json").then(r => r.json()), fetch("data/fundorte.json").then(r => r.json())])
-    .then(([d, f]) => { LD.data = d; LD.fund = f; });
+  if (!LD.loading) LD.loading = Promise.all(["living", "fundorte", "forms"].map(f => fetch(`data/${f}.json`).then(r => r.json())))
+    .then(([d, f, fo]) => { LD.data = d; LD.fund = f; LD.forms = fo; fo.forEach(x => { (LD.formsBy[x.n] = LD.formsBy[x.n] || []).push(x); LD.formByK[x.k] = x; }); });
   LD.loading.catch(() => { LD.loading = null; });
   return LD.loading;
 }
-async function loadProjects(){ try { LD.projects = (await store.getMeta("projects:" + activeId)) || []; } catch { LD.projects = []; } }
-async function saveProjects(){ try { await store.setMeta("projects:" + activeId, LD.projects); } catch {} mirrorSave(); }
-const KINDS = {game: "Spiel", gen: "Generation", region: "Region", national: "Alle Pokémon"};
-function projSrc(p){ const d = LD.data; return p.kind === "game" ? d.games.find(x => x.id === p.ref) : p.kind === "gen" ? d.gens.find(x => x.id === p.ref) : p.kind === "region" ? d.regions.find(x => x.id === p.ref) : null; }
-function projDex(p){ if (p.kind === "national") return D.map(m => m.n); return projSrc(p)?.dex || []; }
-function projLabel(p){
-  if (p.kind === "national") return "Alle 1025 Pokémon";
-  const x = projSrc(p); if (!x) return "";
-  return p.kind === "game" ? "Pokémon " + x.name : p.kind === "gen" ? x.name : "Region " + x.name;
+async function loadProjects(){
+  try { LD.projects = (await store.getMeta("projects:" + activeId)) || []; } catch { LD.projects = []; }
+  try { LD.notes = (await store.getMeta("notes:" + activeId)) || {}; } catch { LD.notes = {}; }
 }
-function projStats(p){ const dex = projDex(p), have = new Set(p.have); const got = dex.filter(n => have.has(n)).length; return {dex, got, total: dex.length, pct: dex.length ? got / dex.length : 0}; }
+async function saveProjects(){ try { await store.setMeta("projects:" + activeId, LD.projects); } catch {} mirrorSave(); }
+async function saveNotes(){ try { await store.setMeta("notes:" + activeId, LD.notes); } catch {} }
+const KINDS = {game: "Spiel", gen: "Generation", region: "Region", national: "Alle Pokémon"};
+const gameById = id => LD.data.games.find(g => g.id === id);
+function projSrc(p){ const d = LD.data; return p.kind === "game" ? gameById(p.ref) : p.kind === "gen" ? d.gens.find(x => x.id === p.ref) : p.kind === "region" ? d.regions.find(x => x.id === p.ref) : null; }
+function projDex(p){ if (p.kind === "national") return D.map(m => m.n); return projSrc(p)?.dex || []; }
+const entCache = new WeakMap(); // nicht im Projekt speichern, nur merken
+function projEntries(p){ // alle Einträge des Projekts in Dex-Reihenfolge
+  let e = entCache.get(p);
+  if (!e) { e = []; for (const n of projDex(p)) { e.push(n); if (p.forms) for (const f of LD.formsBy[n] || []) e.push(f.k); } entCache.set(p, e); }
+  return e;
+}
+const entryN = k => typeof k === "number" ? k : LD.formByK[k]?.n;
+const entryName = k => typeof k === "number" ? D[k-1].de : `${D[entryN(k)-1].de} (${LD.formByK[k]?.de || "Form"})`;
+function projLabel(p){
+  const base = p.kind === "national" ? "Alle 1025 Pokémon" : (() => { const x = projSrc(p); return !x ? "" : p.kind === "game" ? "Pokémon " + x.name : p.kind === "gen" ? x.name : "Region " + x.name; })();
+  return base + (p.forms ? " · mit Formen" : "") + (p.shiny ? " · Shiny ✨" : "");
+}
+function projStats(p){ const e = projEntries(p), have = new Set(p.have); const got = e.filter(k => have.has(k)).length; return {got, total: e.length, pct: e.length ? got / e.length : 0}; }
 const projById = id => LD.projects.find(p => p.id === id);
-const ldBar = (pct) => `<div class="ld-bar"><i style="width:${(pct*100).toFixed(1)}%"></i></div>`;
-function ldNeedsData(v){ if (LD.data && LD.fund) return false; v.innerHTML = `<p class="empty">Lade Living-Dex-Daten …</p>`; loadLiving().then(render).catch(() => { v.innerHTML = `<p class="empty">Die Living-Dex-Daten konnten nicht geladen werden. Verbinde dich einmal mit dem Internet.</p>`; }); return true; }
+const ldBar = pct => `<div class="ld-bar"><i style="width:${(pct*100).toFixed(1)}%"></i></div>`;
+function ldNeedsData(v){ if (LD.data && LD.fund && LD.forms) return false; v.innerHTML = `<p class="empty">Lade Living-Dex-Daten …</p>`; loadLiving().then(render).catch(() => { v.innerHTML = `<p class="empty">Die Living-Dex-Daten konnten nicht geladen werden. Verbinde dich einmal mit dem Internet.</p>`; }); return true; }
+function sheetDiv(prefix, i, cls = ""){ const sheet = Math.floor(i / 128), j = i % 128, c = j % 16, r = Math.floor(j / 16);
+  return `<div class="spr ${cls}" style="background-image:url(data/${prefix}${sheet}.png);background-position:${c/15*100}% ${r/7*100}%"></div>`; }
+function sprK(k, shiny, cls = ""){
+  if (typeof k === "number") return shiny ? sheetDiv("shiny", k - 1, cls) : spr(k, cls);
+  const f = LD.formByK[k]; if (!f) return "";
+  const i = shiny ? f.s : f.i; return i < 0 ? sprK(f.n, shiny, cls) : sheetDiv(shiny ? "fshiny" : "fsheet", i, cls);
+}
 
+/* ---------- Wie bekommt man es in einem Spiel? ---------- */
+function encFor(n, game){ // [[ort, methode, minLv, maxLv], ...] für ein Spiel (alle zugehörigen Versionen)
+  const e = LD.fund.enc[n]; if (!e || !game) return [];
+  const out = new Map();
+  for (const v of game.enc) for (const [l, mth, a, b] of (e[v] || [])) { const k = l + ":" + mth, o = out.get(k); out.set(k, o ? [l, mth, Math.min(o[2], a), Math.max(o[3], b)] : [l, mth, a, b]); }
+  return [...out.values()];
+}
+let _gwd = null;
+const gamesWithData = () => _gwd || (_gwd = LD.data.games.filter(g => g.enc.some(v => Object.values(LD.fund.enc).some(e => e[v]))));
+const hasData = g => !!g && gamesWithData().includes(g);
+function obtain(n, game, depth = 0){ // "wild" | "evo" | "trade" | "none"
+  if (encFor(n, game).length) return "wild";
+  const ev = LD.data.evo[n]; if (!ev || depth > 3) return "none";
+  const pre = obtain(ev[0], game, depth + 1);
+  if (pre === "none") return "none";
+  return /^durch Tausch/.test(ev[1]) || pre === "trade" ? "trade" : "evo";
+}
+function exclusiveTo(n, game){ // Pokémon gibt es nur in der anderen Edition?
+  if (!game?.pair || !hasData(game)) return null;
+  const other = gameById(game.pair); if (!hasData(other)) return null;
+  return obtain(n, game) === "none" && obtain(n, other) !== "none" ? other : null;
+}
+function howToGet(n){ const ev = LD.data.evo[n]; return ev ? `Entwickle ${D[ev[0]-1]?.de || "?"}: ${ev[1]}` : null; }
+const lvText = (a, b) => a === b ? `Lv. ${a}` : `Lv. ${a}–${b}`;
+const natCmp = (a, b) => String(a || "").localeCompare(String(b || ""), "de", {numeric: true});
+function tradeReason(n, game){ // Grund, warum man es tauschen muss (oder null)
+  if (!hasData(game)) return null;
+  const ex = exclusiveTo(n, game); if (ex) return `nur in Pokémon ${ex.name}`;
+  const o = obtain(n, game);
+  if (o === "trade") return "Entwicklung durch Tausch";
+  if (o === "none") return "nicht in diesem Spiel zu fangen";
+  return null;
+}
+function evolvable(p){ // fehlende Pokémon, deren Vorstufe schon abgehakt ist
+  const have = new Set(p.have), dex = new Set(projDex(p));
+  return projDex(p).filter(n => !have.has(n) && LD.data.evo[n] && have.has(LD.data.evo[n][0]) && dex.has(n));
+}
+
+/* ---------- Meilensteine ---------- */
+function milestones(p){
+  const s = projStats(p), steps = [10, 25, 50, 100, 150, 200, 300, 400, 500, 750, 1000, 1250].filter(x => x < s.total);
+  const list = steps.map(x => ({id: "n" + x, label: `${x} Pokémon`, done: s.got >= x}));
+  list.push({id: "half", label: "Halbzeit", done: s.got * 2 >= s.total});
+  list.push({id: "full", label: "Komplett!", done: s.got === s.total && s.total > 0});
+  if (p.kind === "national" || p.kind === "region" || p.kind === "game") { // Generationen innerhalb des Projekts
+    const have = new Set(p.have), entries = projEntries(p);
+    for (const g of LD.data.gens) { const inG = entries.filter(k => { const n = entryN(k); return n >= g.dex[0] && n <= g.dex[g.dex.length-1]; });
+      if (inG.length >= 10 && inG.length < entries.length) list.push({id: "g" + g.id, label: `Gen ${g.id} komplett`, done: inG.every(k => have.has(k))}); }
+  }
+  return list;
+}
+function milestoneHtml(p){
+  const ms = milestones(p), done = ms.filter(m => m.done), next = ms.find(m => !m.done && m.id.startsWith("n")) || ms.find(m => !m.done);
+  return `<div class="ld-badges">${done.map(m => `<span class="ld-badge on">🏅 ${esc(m.label)}</span>`).join("")}${next ? `<span class="ld-badge">Nächstes Ziel: ${esc(next.label)}</span>` : ""}</div>`;
+}
+function celebrate(text){
+  toast(text);
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const c = document.createElement("canvas"); c.className = "confetti"; c.width = innerWidth; c.height = innerHeight; document.body.append(c);
+    const g = c.getContext("2d"), cols = ["#d8432f", "#e8a917", "#2f7dd8", "#3a9a4b", "#d0528f", "#8a4fd0"], parts = [];
+    for (let i = 0; i < 140; i++) parts.push({x: innerWidth / 2, y: innerHeight * 0.35, vx: (Math.random() - 0.5) * 14, vy: -Math.random() * 12 - 4, r: Math.random() * 6 + 4, c: cols[i % cols.length], a: Math.random() * 6});
+    let t0 = performance.now();
+    const step = t => { const dt = Math.min(32, t - t0) / 16; t0 = t; g.clearRect(0, 0, c.width, c.height);
+      for (const q of parts) { q.vy += 0.35 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.a += 0.2 * dt; g.save(); g.translate(q.x, q.y); g.rotate(q.a); g.fillStyle = q.c; g.fillRect(-q.r/2, -q.r/4, q.r, q.r/2); g.restore(); }
+      if (parts.some(q => q.y < c.height + 20)) requestAnimationFrame(step); else c.remove(); };
+    requestAnimationFrame(step); setTimeout(() => c.remove(), 6000);
+  }
+  if (useOwnVoice()) profSpeak([text.replace(/[🎉🏅✨]/g, "")]);
+}
+
+/* ---------- Übersicht & neues Projekt ---------- */
 function viewLiving(){
   const list = LD.projects.map(p => { const s = projStats(p);
     return `<a class="ld-proj" href="#lp-${p.id}"><div class="ld-proj-h"><b>${esc(p.name || projLabel(p))}</b><span class="n">${s.got} / ${s.total}</span></div>
-      <div class="eyebrow">${esc(KINDS[p.kind])}${p.name ? " · " + esc(projLabel(p)) : ""}</div>${ldBar(s.pct)}</a>`; }).join("");
+      <div class="eyebrow">${esc(KINDS[p.kind])}${p.name ? " · " + esc(projLabel(p)) : (p.forms || p.shiny ? "" : "")}</div>${ldBar(s.pct)}</a>`; }).join("");
   return `<h1 style="font-size:24px;margin:4px 0 2px">Living Dex</h1>
     <p style="margin:0 0 12px;color:var(--muted)">Fang jedes Pokémon und jede Entwicklungsstufe einmal und hake es hier ab.</p>
     ${list ? `<div class="ld-list">${list}</div>` : `<div class="box"><b>Noch kein Projekt.</b><p style="margin:6px 0 0;color:var(--muted)">Leg los: Wähle ein Spiel, eine Generation oder eine Region.</p></div>`}
     <a class="btn primary" href="#living-neu" style="margin-top:14px">+ Neues Projekt</a>`;
 }
-
 let ldNew = {kind: "game", ref: null};
 function viewLivingNew(){
   const d = LD.data;
   let opts = "";
   if (ldNew.kind === "game") {
     const byGen = {}; d.games.forEach(g => (byGen[g.gen] = byGen[g.gen] || []).push(g));
-    opts = Object.keys(byGen).map(gn => `<optgroup label="Generation ${gn}">${byGen[gn].map(g => `<option value="${g.id}" ${ldNew.ref===g.id?"selected":""}>Pokémon ${esc(g.name)} (${g.dex.length})</option>`).join("")}</optgroup>`).join("");
-  } else if (ldNew.kind === "gen") opts = d.gens.map(g => `<option value="${g.id}" ${ldNew.ref===g.id?"selected":""}>${esc(g.name)} (${g.dex.length})</option>`).join("");
-  else if (ldNew.kind === "region") opts = d.regions.map(g => `<option value="${g.id}" ${ldNew.ref===g.id?"selected":""}>${esc(g.name)} (${g.dex.length})</option>`).join("");
+    opts = Object.keys(byGen).map(gn => `<optgroup label="Generation ${gn}">${byGen[gn].map(g => `<option value="${g.id}">Pokémon ${esc(g.name)} (${g.dex.length})</option>`).join("")}</optgroup>`).join("");
+  } else if (ldNew.kind === "gen") opts = d.gens.map(g => `<option value="${g.id}">${esc(g.name)} (${g.dex.length})</option>`).join("");
+  else if (ldNew.kind === "region") opts = d.regions.map(g => `<option value="${g.id}">${esc(g.name)} (${g.dex.length})</option>`).join("");
   return `<a class="back" href="#living">← Living Dex</a>
     <h1 style="font-size:24px;margin:6px 0 12px">Neues Projekt</h1>
     <form id="fLd" class="box newtr" autocomplete="off">
@@ -1109,99 +1207,136 @@ function viewLivingNew(){
       <div class="seg" role="group">${Object.entries(KINDS).map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${ldNew.kind===k}">${l}</button>`).join("")}</div>
       ${ldNew.kind !== "national" ? `<label class="eyebrow" for="ldRef">${KINDS[ldNew.kind]} auswählen</label><select id="ldRef">${opts}</select>` : `<p style="margin:0;color:var(--muted)">Alle 1025 Pokémon aus allen Generationen.</p>`}
       <label class="eyebrow" for="ldName">Name (freiwillig)</label><input id="ldName" maxlength="30" placeholder="z. B. Mein Karmesin-Dex">
-      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="ldTake" checked> Schon gescannte Pokémon gleich abhaken</label>
+      <label class="ld-check"><input type="checkbox" id="ldForms"> <span><b>Mit Formen</b> (Formen-Dex): Alola-, Galar-, Hisui- und Paldea-Formen, Weibchen, Icognito, Vivillon …</span></label>
+      <label class="ld-check"><input type="checkbox" id="ldShiny"> <span><b>Shiny-Dex</b>: alle als schillernde Pokémon sammeln ✨</span></label>
+      <label class="ld-check"><input type="checkbox" id="ldTake" checked> <span>Schon gescannte Pokémon gleich abhaken</span></label>
       <button class="btn primary" type="submit">Projekt anlegen</button>
     </form>`;
 }
 function bindLivingNew(){
   document.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => { ldNew = {kind: b.dataset.kind, ref: null}; render(); });
+  $("#ldShiny").onchange = e => { if (e.target.checked) $("#ldTake").checked = false; };
   $("#fLd").onsubmit = async e => {
     e.preventDefault();
     const ref = ldNew.kind === "national" ? 0 : +$("#ldRef").value;
-    const p = {id: "p" + Date.now().toString(36), kind: ldNew.kind, ref, name: $("#ldName").value.trim().slice(0, 30), created: Date.now(), have: []};
+    const p = {id: "p" + Date.now().toString(36), kind: ldNew.kind, ref, name: $("#ldName").value.trim().slice(0, 30), created: Date.now(), have: [], forms: $("#ldForms").checked, shiny: $("#ldShiny").checked};
     if ($("#ldTake").checked) { const dex = new Set(projDex(p)); p.have = Object.keys(found).map(Number).filter(n => dex.has(n)); }
     LD.projects.push(p); await saveProjects(); location.hash = "lp-" + p.id;
   };
 }
 
-const ldUi = {show: "all", q: ""};
+/* ---------- Projekt: Liste oder Boxen ---------- */
+const ldUi = {show: "all", q: "", mode: "list"};
 function viewProject(p){
-  const s = projStats(p);
+  const s = projStats(p), g = p.kind === "game" ? projSrc(p) : null;
+  const shows = [["all","Alle"],["miss","Fehlen"],["have","Habe ich"],["evo","Entwickelbar"]].concat(hasData(g) ? [["trade","Tausch nötig"]] : []);
   return `<a class="back" href="#living">← Living Dex</a>
     <div class="ld-head box">
-      <div class="ld-head-top"><div style="min-width:0"><div class="eyebrow">${esc(KINDS[p.kind])}</div><h1 style="font-size:22px;margin:2px 0 0">${esc(p.name || projLabel(p))}</h1>${p.name ? `<div style="color:var(--muted)">${esc(projLabel(p))}</div>` : ""}</div>
+      <div class="ld-head-top"><div style="min-width:0"><div class="eyebrow">${esc(KINDS[p.kind])}</div><h1 style="font-size:22px;margin:2px 0 0">${esc(p.name || projLabel(p))}</h1>${p.name ? `<div style="color:var(--muted)">${esc(projLabel(p))}</div>` : (p.forms || p.shiny ? "" : "")}</div>
         <div class="ld-count"><b id="ldGot">${s.got}</b><span>/ ${s.total}</span></div></div>
       <div id="ldBarWrap">${ldBar(s.pct)}</div>
+      <div id="ldBadges">${milestoneHtml(p)}</div>
       <div class="ld-actions"><a class="btn primary small" href="#lp-${p.id}-karte">📍 Wo finde ich die fehlenden?</a>
-        <button class="btn small" id="ldTake">Gescannte übernehmen</button><button class="btn small" id="ldDel">Projekt löschen</button></div>
+        <button class="btn small" id="ldShare">Fehlliste teilen</button>
+        ${p.shiny ? "" : `<button class="btn small" id="ldTake">Gescannte übernehmen</button>`}<button class="btn small" id="ldDel">Projekt löschen</button></div>
+      <div id="ldShareBox" hidden></div>
     </div>
     <div class="tools">
       <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
         <input id="ldQ" type="search" placeholder="Name oder Nummer" value="${esc(ldUi.q)}" autocomplete="off"></label>
-      <div class="seg" role="group">${[["all","Alle"],["miss","Fehlen"],["have","Habe ich"]].map(([k,l]) => `<button type="button" data-ldshow="${k}" aria-pressed="${ldUi.show===k}">${l}</button>`).join("")}</div>
+      <div class="seg" role="group" aria-label="Ansicht">${[["list","Liste"],["box","Boxen"]].map(([k,l]) => `<button type="button" data-ldmode="${k}" aria-pressed="${ldUi.mode===k}">${l}</button>`).join("")}</div>
+      <div class="seg ld-filter" role="group" aria-label="Filter">${shows.map(([k,l]) => `<button type="button" data-ldshow="${k}" aria-pressed="${ldUi.show===k}">${l}</button>`).join("")}</div>
     </div>
-    <p class="eyebrow" style="margin:0 0 8px">Tippe ein Pokémon an, um es abzuhaken. Das ⓘ zeigt, wo du es findest.</p>
-    <div class="grid" id="ldGrid"></div>`;
+    <p class="eyebrow" style="margin:0 0 8px">Tippe ein Pokémon an, um es abzuhaken.${ldUi.mode === "list" ? " Das ⓘ zeigt, wo du es findest." : ""}</p>
+    <div id="ldGrid"></div>`;
+}
+function projFiltered(p){
+  const have = new Set(p.have), q = ldUi.q.trim().toLowerCase(), g = p.kind === "game" ? projSrc(p) : null;
+  const evo = ldUi.show === "evo" ? new Set(evolvable(p)) : null;
+  return projEntries(p).filter(k => { const n = entryN(k), m = D[n-1]; if (!m) return false;
+    if (ldUi.show === "miss" && have.has(k)) return false; if (ldUi.show === "have" && !have.has(k)) return false;
+    if (evo && !evo.has(k)) return false;
+    if (ldUi.show === "trade" && (have.has(k) || typeof k !== "number" || !tradeReason(n, g))) return false;
+    return matches(m, q) || (typeof k !== "number" && entryName(k).toLowerCase().includes(q)); });
+}
+function cardHtml(p, k, h, g){
+  const n = entryN(k), ex = !h && g && typeof k === "number" ? exclusiveTo(n, g) : null, note = LD.notes[k];
+  const sub = ldUi.show === "evo" ? `<span class="meta ld-sub">${esc(LD.data.evo[n][1])}</span>` : ldUi.show === "trade" ? `<span class="meta ld-sub">${esc(tradeReason(n, g) || "")}</span>` : "";
+  return `<div class="card ld-card ${h ? "got" : "sil"}" data-t="${esc(String(k))}" role="checkbox" aria-checked="${h}" tabindex="0"><span class="no">Nr. ${pad(n)}</span>
+    ${h ? `<span class="badge">${check}</span>` : ""}${ex ? `<span class="ld-ex" title="nur in Pokémon ${esc(ex.name)}">nur ${esc(ex.name)}</span>` : ""}${note ? `<span class="ld-note" title="${esc(note)}">✎</span>` : ""}
+    <a class="ld-info" href="#mon-${n}" aria-label="Infos zu ${esc(entryName(k))}">i</a>${sprK(k, p.shiny)}<span class="nm">${esc(D[n-1].de)}</span>${typeof k !== "number" ? `<span class="meta ld-form">${esc(LD.formByK[k].de)}</span>` : ""}${sub}</div>`;
 }
 function fillProject(p){
-  const have = new Set(p.have), q = ldUi.q.trim().toLowerCase();
-  const list = projDex(p).filter(n => { const m = D[n-1]; if (!m) return false;
-    if (ldUi.show === "miss" && have.has(n)) return false; if (ldUi.show === "have" && !have.has(n)) return false; return matches(m, q); });
-  $("#ldGrid").innerHTML = list.length ? list.map(n => { const m = D[n-1], h = have.has(n);
-    return `<div class="card ld-card ${h ? "got" : "sil"}" data-t="${n}" role="checkbox" aria-checked="${h}" tabindex="0"><span class="no">Nr. ${pad(n)}</span>
-      ${h ? `<span class="badge">${check}</span>` : ""}<a class="ld-info" href="#mon-${n}" aria-label="Infos zu ${esc(m.de)}">i</a>${spr(n)}<span class="nm">${esc(m.de)}</span></div>`; }).join("")
-    : `<p class="empty" style="grid-column:1/-1">${ldUi.show === "miss" ? "Nichts mehr offen. Du hast alle! 🎉" : "Keine Treffer."}</p>`;
+  const have = new Set(p.have), g = p.kind === "game" ? projSrc(p) : null, grid = $("#ldGrid");
+  if (ldUi.mode === "box") {
+    const all = projEntries(p), q = ldUi.q.trim().toLowerCase(), boxes = [];
+    for (let b = 0; b * 30 < all.length; b++) boxes.push(all.slice(b * 30, b * 30 + 30));
+    grid.className = "ld-boxes";
+    grid.innerHTML = boxes.map((box, b) => { const got = box.filter(k => have.has(k)).length;
+      if (ldUi.show === "miss" && got === box.length) return "";
+      return `<section class="ld-box"><div class="ld-box-h"><b>Box ${b + 1}</b><span class="meta">${esc(entryName(box[0]).split(" (")[0])} bis ${esc(entryName(box[box.length-1]).split(" (")[0])} · ${got}/${box.length}</span></div>
+        <div class="ld-box-g">${box.map((k, i) => { const h = have.has(k), hit = q && matches(D[entryN(k)-1], q);
+          return `<button class="ld-slot ${h ? "got" : "sil"} ${hit ? "hit" : ""}" data-t="${esc(String(k))}" aria-pressed="${h}" title="Box ${b+1}, Platz ${i+1}: ${esc(entryName(k))}">${sprK(k, p.shiny)}${h ? `<span class="badge">${check}</span>` : ""}</button>`; }).join("")}</div></section>`; }).join("")
+      || `<p class="empty">Alle Boxen sind voll. 🎉</p>`;
+    return;
+  }
+  grid.className = "grid";
+  const list = projFiltered(p);
+  grid.innerHTML = list.length ? list.map(k => cardHtml(p, k, have.has(k), g)).join("")
+    : `<p class="empty" style="grid-column:1/-1">${ldUi.show === "miss" ? "Nichts mehr offen. Du hast alle! 🎉" : ldUi.show === "evo" ? "Gerade kannst du nichts Fehlendes durch Entwicklung bekommen." : ldUi.show === "trade" ? "Keine fehlenden Pokémon, für die du tauschen musst." : "Keine Treffer."}</p>`;
+}
+function shareText(p){
+  const have = new Set(p.have), miss = projEntries(p).filter(k => !have.has(k));
+  return `Mir fehlen noch ${miss.length} Pokémon in „${p.name || projLabel(p)}“:\n` + miss.map(k => `#${pad(entryN(k))} ${entryName(k)}`).join("\n");
 }
 function bindProject(p){
   fillProject(p); ui.proj = p.id;
   $("#ldQ").oninput = e => { ldUi.q = e.target.value; fillProject(p); };
-  document.querySelectorAll("[data-ldshow]").forEach(b => b.onclick = () => { ldUi.show = b.dataset.ldshow; document.querySelectorAll("[data-ldshow]").forEach(x => x.setAttribute("aria-pressed", x === b)); fillProject(p); });
+  document.querySelectorAll("[data-ldshow]").forEach(b => b.onclick = () => { ldUi.show = b.dataset.ldshow; if (ldUi.mode === "box" && !["all","miss"].includes(ldUi.show)) ldUi.mode = "list"; render(); });
+  document.querySelectorAll("[data-ldmode]").forEach(b => b.onclick = () => { ldUi.mode = b.dataset.ldmode; if (ldUi.mode === "box" && !["all","miss"].includes(ldUi.show)) ldUi.show = "all"; render(); });
   const toggle = async el => {
-    const n = +el.dataset.t, i = p.have.indexOf(n);
-    if (i >= 0) p.have.splice(i, 1); else p.have.push(n);
-    const s = projStats(p); $("#ldGot").textContent = s.got; $("#ldBarWrap").innerHTML = ldBar(s.pct);
-    if (ldUi.show === "all") { const h = i < 0; el.classList.toggle("got", h); el.classList.toggle("sil", !h); el.setAttribute("aria-checked", h);
-      const bd = el.querySelector(".badge"); if (h && !bd) el.insertAdjacentHTML("afterbegin", `<span class="badge">${check}</span>`); if (!h && bd) bd.remove(); }
+    const raw = el.dataset.t, k = /^\d+$/.test(raw) ? +raw : raw, i = p.have.indexOf(k);
+    const before = new Set(milestones(p).filter(m => m.done).map(m => m.id));
+    if (i >= 0) p.have.splice(i, 1); else p.have.push(k);
+    const s = projStats(p); $("#ldGot").textContent = s.got; $("#ldBarWrap").innerHTML = ldBar(s.pct); $("#ldBadges").innerHTML = milestoneHtml(p);
+    const h = i < 0;
+    if (ldUi.mode === "box" || ldUi.show === "all") { el.classList.toggle("got", h); el.classList.toggle("sil", !h); el.setAttribute(el.matches("button") ? "aria-pressed" : "aria-checked", h);
+      const bd = el.querySelector(".badge"); if (h && !bd) el.insertAdjacentHTML("beforeend", `<span class="badge">${check}</span>`); if (!h && bd) bd.remove();
+      el.querySelector(".ld-ex")?.remove(); }
     else fillProject(p);
-    if (s.got === s.total && i < 0) toast("Geschafft! Dein Living Dex ist komplett! 🎉");
+    if (h) { const fresh = milestones(p).filter(m => m.done && !before.has(m.id)); const top = fresh.find(m => m.id === "full") || fresh[fresh.length - 1];
+      if (top) celebrate(top.id === "full" ? `Wahnsinn, ${activeTrainer()?.name || ""}! Dein Living Dex ist komplett! 🎉` : `Super, ${activeTrainer()?.name || ""}! Neues Abzeichen: ${top.label} 🏅`); }
     await saveProjects();
   };
   $("#ldGrid").onclick = e => { if (e.target.closest(".ld-info")) return; const el = e.target.closest("[data-t]"); if (el) toggle(el); };
-  $("#ldGrid").onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-t]")) { e.preventDefault(); toggle(e.target); } };
-  $("#ldTake").onclick = async () => { const dex = new Set(projDex(p)), before = p.have.length;
+  $("#ldGrid").onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("div[data-t]")) { e.preventDefault(); toggle(e.target); } };
+  const take = $("#ldTake"); if (take) take.onclick = async () => { const dex = new Set(projDex(p)), before = p.have.length;
     p.have = [...new Set([...p.have, ...Object.keys(found).map(Number).filter(n => dex.has(n))])]; await saveProjects();
     toast(`${p.have.length - before} gescannte Pokémon abgehakt.`); render(); };
+  $("#ldShare").onclick = async () => {
+    const text = shareText(p);
+    try { if (navigator.share) { await navigator.share({title: "Meine Fehlliste", text}); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+    try { await navigator.clipboard.writeText(text); toast("Fehlliste kopiert. Du kannst sie jetzt in eine Nachricht einfügen."); return; } catch {}
+    const box = $("#ldShareBox"); box.hidden = false; box.innerHTML = `<label class="eyebrow" for="ldShareTa">Fehlliste zum Kopieren</label><textarea id="ldShareTa" rows="6" readonly>${esc(text)}</textarea>`;
+    const ta = $("#ldShareTa"); ta.focus(); ta.select();
+  };
   let armed = false;
   $("#ldDel").onclick = async () => { if (!armed) { armed = true; $("#ldDel").textContent = "Wirklich löschen?"; return; }
     LD.projects = LD.projects.filter(x => x.id !== p.id); await saveProjects(); location.hash = "living"; };
 }
 
-/* Fundorte ("Karte"): wo stecken die fehlenden Pokémon? */
-let _gwd = null;
-const gamesWithData = () => _gwd || (_gwd = LD.data.games.filter(g => g.enc.some(v => Object.values(LD.fund.enc).some(e => e[v]))));
-function encFor(n, game){ // [[loc, meth, min, max], ...] für ein Spiel (alle zugehörigen Versionen)
-  const e = LD.fund.enc[n]; if (!e) return [];
-  const out = new Map();
-  for (const v of game.enc) for (const [l, mth, a, b] of (e[v] || [])) { const k = l + ":" + mth, o = out.get(k); out.set(k, o ? [l, mth, Math.min(o[2], a), Math.max(o[3], b)] : [l, mth, a, b]); }
-  return [...out.values()];
-}
-function howToGet(n){ // Entwicklungsweg als Text
-  const ev = LD.data.evo[n]; if (!ev) return null;
-  return `Entwickle ${D[ev[0]-1]?.de || "?"}: ${ev[1]}`;
-}
-const lvText = (a, b) => a === b ? `Lv. ${a}` : `Lv. ${a}–${b}`;
-const natCmp = (a, b) => String(a || "").localeCompare(String(b || ""), "de", {numeric: true});
+/* ---------- Fundorte ("Karte") und Tauschliste ---------- */
 function defaultGameFor(p){
   const withData = gamesWithData();
-  if (p.kind === "game") return LD.data.games.find(g => g.id === p.ref);
-  if (ldUi.game) { const g = LD.data.games.find(x => x.id === ldUi.game); if (g) return g; }
-  if (p.kind === "region") { const reg = projSrc(p); const best = withData.filter(g => g.dex.some(n => reg.dex.includes(n))).sort((a, b) => b.dex.filter(n => reg.dex.includes(n)).length - a.dex.filter(n => reg.dex.includes(n)).length)[0]; if (best) return best; }
+  if (p.kind === "game") return gameById(p.ref);
+  if (ldUi.game) { const g = gameById(ldUi.game); if (g) return g; }
+  if (p.kind === "region") { const reg = new Set(projSrc(p).dex); const best = withData.slice().sort((a, b) => b.dex.filter(n => reg.has(n)).length - a.dex.filter(n => reg.has(n)).length)[0]; if (best) return best; }
   if (p.kind === "gen") { const g = withData.find(x => x.gen === p.ref); if (g) return g; }
   return withData.find(g => g.id === 33) || withData[withData.length - 1];
 }
 function viewKarte(p){
   const game = defaultGameFor(p), have = new Set(p.have), F = LD.fund;
-  const missing = projDex(p).filter(n => !have.has(n));
+  const missing = [...new Set(projEntries(p).filter(k => !have.has(k)).map(entryN))];
   const byLoc = new Map(), noWild = [];
   for (const n of missing) {
     const e = encFor(n, game);
@@ -1209,45 +1344,61 @@ function viewKarte(p){
     for (const [l, mth, a, b] of e) { if (!byLoc.has(l)) byLoc.set(l, new Map()); const m = byLoc.get(l); if (!m.has(n)) m.set(n, []); m.get(n).push(F.methods[mth] + ", " + lvText(a, b)); }
   }
   const locs = [...byLoc.entries()].sort((a, b) => b[1].size - a[1].size || natCmp(F.locs[a[0]], F.locs[b[0]]));
-  const hasData = gamesWithData().includes(game);
+  const trade = hasData(game) ? missing.map(n => [n, tradeReason(n, game)]).filter(x => x[1]) : [];
   const sel = p.kind === "game" ? "" : `<label class="eyebrow" for="ldGame">In welchem Spiel suchst du?</label>
     <select id="ldGame" style="margin:4px 0 12px;width:100%">${gamesWithData().map(g => `<option value="${g.id}" ${g.id===game.id?"selected":""}>Pokémon ${esc(g.name)}</option>`).join("")}</select>`;
   return `<a class="back" href="#lp-${p.id}">← ${esc(p.name || projLabel(p))}</a>
     <h1 style="font-size:22px;margin:6px 0 2px">📍 Fundorte der fehlenden Pokémon</h1>
     <p style="margin:0 0 10px;color:var(--muted)">${missing.length} fehlen noch${game ? ` · Orte aus Pokémon ${esc(game.name)}` : ""}${game?.fb ? ` (Fundorte wie in ${esc(game.fb)})` : ""}. Orte mit den meisten fehlenden Pokémon stehen oben.</p>
     ${sel}
-    ${!hasData ? `<div class="box" style="margin-bottom:12px">Für dieses Spiel gibt es leider noch keine Fundort-Daten. Unten steht, wie du die Pokémon durch Entwicklung bekommst.</div>` : ""}
+    ${!hasData(game) ? `<div class="box" style="margin-bottom:12px">Für dieses Spiel gibt es leider noch keine Fundort-Daten. Unten steht, wie du die Pokémon durch Entwicklung bekommst.</div>` : ""}
+    ${trade.length ? `<details class="ld-loc ld-trade"><summary><span class="pin">🔁</span><b>Tauschliste</b><span class="n">${trade.length}</span><span class="ld-mini">${trade.slice(0, 8).map(([n]) => spr(n)).join("")}</span></summary>
+      <ul>${trade.map(([n, why]) => `<li><a href="#mon-${n}">${spr(n)}<span><b>${esc(D[n-1].de)}</b><br><span class="meta">${esc(why)}</span></span></a></li>`).join("")}</ul>
+      <button class="btn small" id="ldTradeShare" style="margin-top:8px">Tauschliste teilen</button></details>` : ""}
     <div class="ld-locs">${locs.map(([l, m]) => `<details class="ld-loc"><summary><span class="pin">📍</span><b>${esc(F.locs[l] || "?")}</b><span class="n">${m.size}</span>
         <span class="ld-mini">${[...m.keys()].slice(0, 8).map(n => spr(n)).join("")}</span></summary>
         <ul>${[...m.entries()].map(([n, how]) => `<li><a href="#mon-${n}">${spr(n)}<span><b>${esc(D[n-1].de)}</b><br><span class="meta">${esc([...new Set(how)].join(" · "))}</span></span></a></li>`).join("")}</ul></details>`).join("")}</div>
     ${noWild.length ? `<h2 style="font-size:18px;margin:18px 0 8px">Nicht wild zu finden</h2>
       <div class="ld-nowild">${noWild.map(n => `<a href="#mon-${n}">${spr(n)}<span><b>${esc(D[n-1].de)}</b><br><span class="meta">${esc(howToGet(n) || "Tausch, Ei, Geschenk oder Event, oder aus einem anderen Spiel übertragen")}</span></span></a>`).join("")}</div>` : ""}`;
 }
-function bindKarte(p){ const s = $("#ldGame"); if (s) s.onchange = () => { ldUi.game = +s.value; render(); }; }
+function bindKarte(p){
+  const s = $("#ldGame"); if (s) s.onchange = () => { ldUi.game = +s.value; render(); };
+  const t = $("#ldTradeShare"); if (t) t.onclick = async () => {
+    const game = defaultGameFor(p), have = new Set(p.have);
+    const list = [...new Set(projEntries(p).filter(k => !have.has(k)).map(entryN))].map(n => [n, tradeReason(n, game)]).filter(x => x[1]);
+    const text = `Ich suche zum Tauschen (Pokémon ${game.name}):\n` + list.map(([n, why]) => `#${pad(n)} ${D[n-1].de} (${why})`).join("\n");
+    try { if (navigator.share) { await navigator.share({title: "Tauschliste", text}); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+    try { await navigator.clipboard.writeText(text); toast("Tauschliste kopiert."); } catch { toast("Kopieren geht hier nicht."); }
+  };
+}
 
-/* Box auf der Pokémon-Seite: Wo finde ich es? (+ Abhaken im aktiven Projekt) */
+/* ---------- Pokémon-Seite: Wo finde ich es? + Notiz ---------- */
 function whereHtml(n){
   if (!LD.data || !LD.fund) return `<p style="margin:0;color:var(--muted)">Lade Fundorte …</p>`;
   const p = ui.proj && projById(ui.proj), F = LD.fund;
   let out = "";
-  if (p && projDex(p).includes(n)) { const h = p.have.includes(n);
+  if (p && projEntries(p).includes(n)) { const h = p.have.includes(n);
     out += `<button class="btn ${h ? "" : "primary"} small" id="ldMonToggle" style="margin-bottom:10px">${h ? "✓ Im Projekt abgehakt" : "In „" + esc(p.name || projLabel(p)) + "“ abhaken"}</button>`; }
   const how = howToGet(n); if (how) out += `<p style="margin:0 0 8px"><b>Entwicklung:</b> ${esc(how.replace(/^Entwickle /, "aus "))}</p>`;
   const games = LD.data.games.map(g => ({g, e: encFor(n, g).sort((a, b) => natCmp(F.locs[a[0]], F.locs[b[0]]))})).filter(x => x.e.length);
   if (p?.kind === "game") {
     games.sort((a, b) => (b.g.id === p.ref) - (a.g.id === p.ref));
-    const pg = projSrc(p);
-    if (pg && !games.some(x => x.g.id === pg.id)) out += `<p style="margin:0 0 8px"><b>In Pokémon ${esc(pg.name)}</b> kommt es nicht wild vor${pg.fb || !gamesWithData().includes(pg) ? " (oder es fehlen Fundort-Daten für dieses Spiel)" : ""}. ${how ? "Entwickle es, tausche es" : "Tausche es"} oder hol es aus einem anderen Spiel.</p>`;
+    const pg = projSrc(p), ex = exclusiveTo(n, pg);
+    if (ex) out += `<p style="margin:0 0 8px"><b>Achtung:</b> Gibt es nur in Pokémon ${esc(ex.name)}. Tausche es mit jemandem, der diese Edition hat.</p>`;
+    else if (pg && !games.some(x => x.g.id === pg.id)) out += `<p style="margin:0 0 8px"><b>In Pokémon ${esc(pg.name)}</b> kommt es nicht wild vor${!hasData(pg) ? " (oder es fehlen Fundort-Daten für dieses Spiel)" : ""}. ${how ? "Entwickle es, tausche es" : "Tausche es"} oder hol es aus einem anderen Spiel.</p>`;
   }
   if (!games.length) out += `<p style="margin:0;color:var(--muted)">Keine wilden Fundorte bekannt. Man bekommt es durch Entwicklung, Tausch, Ei, Geschenk oder Event.</p>`;
   else out += `<div class="ld-where">${games.map(({g, e}, i) => `<details ${i === 0 ? "open" : ""}><summary>Pokémon ${esc(g.name)} <span class="n">${new Set(e.map(x => x[0])).size} Orte</span></summary>
       <ul>${e.slice(0, 12).map(([l, mth, a, b]) => `<li>${esc(F.locs[l] || "?")} <span class="meta">· ${esc(F.methods[mth])}, ${lvText(a, b)}</span></li>`).join("")}${e.length > 12 ? `<li class="meta">… und ${e.length - 12} weitere</li>` : ""}</ul></details>`).join("")}</div>`;
+  out += `<label class="eyebrow" for="ldNote" style="display:block;margin-top:12px">Meine Notiz</label>
+    <textarea id="ldNote" rows="2" maxlength="300" placeholder="z. B. hat Opa auf seinem Spiel">${esc(LD.notes[n] || "")}</textarea>`;
   return out;
 }
 function bindWhere(n){
   const fill = () => { const box = $("#whereBox"); if (!box) return; box.innerHTML = whereHtml(n);
-    const b = $("#ldMonToggle"); if (b) b.onclick = async () => { const p = projById(ui.proj); const i = p.have.indexOf(n); if (i >= 0) p.have.splice(i, 1); else p.have.push(n); await saveProjects(); fill(); }; };
-  if (LD.data && LD.fund) fill(); else loadLiving().then(fill).catch(() => { const box = $("#whereBox"); if (box) box.innerHTML = `<p style="margin:0;color:var(--muted)">Fundorte gerade nicht verfügbar.</p>`; });
+    const b = $("#ldMonToggle"); if (b) b.onclick = async () => { const p = projById(ui.proj); const i = p.have.indexOf(n); if (i >= 0) p.have.splice(i, 1); else p.have.push(n); await saveProjects(); fill(); };
+    const t = $("#ldNote"); let tm = 0; if (t) t.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { const v = t.value.trim(); if (v) LD.notes[n] = v; else delete LD.notes[n]; saveNotes(); }, 400); }; };
+  if (LD.data && LD.fund && LD.forms) fill(); else loadLiving().then(fill).catch(() => { const box = $("#whereBox"); if (box) box.innerHTML = `<p style="margin:0;color:var(--muted)">Fundorte gerade nicht verfügbar.</p>`; });
 }
 
 /* ================= Router ================= */
