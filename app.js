@@ -189,7 +189,7 @@ function loadAI(){
   if (ai.loading) return ai.loading;
   ai.loading = (async () => {
     ort.env.wasm.wasmPaths = new URL("vendor/", location.href).href;
-    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
     const [model, emb, med] = await Promise.all([
       fetch("model/vision.onnx").then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }),
       fetch("data/emb.bin").then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }),
@@ -279,7 +279,7 @@ function normW(w){
 function loadKS(){
   if (ks.loading) return ks.loading;
   ks.loading = (async () => {
-    ort.env.wasm.wasmPaths = new URL("vendor/", location.href).href; ort.env.wasm.numThreads = 1;
+    ort.env.wasm.wasmPaths = new URL("vendor/", location.href).href; ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
     const get = (u, t) => fetch(u).then(r => { if (!r.ok) throw 0; return r[t](); });
     const [model, vocab, ref, d] = await Promise.all([get("model/text.onnx", "arrayBuffer"), get("data/vocab.json", "json"), get("data/search.bin", "arrayBuffer"), get("data/search.json", "json")]);
     ks.vocab = new Map(vocab.map((t, i) => [t, i])); ks.ref = f16(ref); ks.d = d;
@@ -466,20 +466,54 @@ function sayNames(t){
   return t.replace(/[A-Za-zÄÖÜäöüßéÉ][\wÄÖÜäöüßéÉ:-]*[\wé]/g, w => SAY[w] ?? (w.includes("é") ? w.replace(/é/g, "e") : w));
 }
 function ttsText(t){ return sayNames(t).replace(/(\d) m\b/g, "$1 Meter").replace(/(\d) kg\b/g, "$1 Kilogramm").replace(/(\d) cm\b/g, "$1 Zentimeter"); }
-// Erster Satz allein (schneller Start), danach größere Stücke
-function chunkOwn(lines){ if (!lines.length) return []; return [lines[0], ...chunkLines(lines.slice(1), 180)]; }
+// Satzweise sprechen: kurze Stücke sind auf langsamen Tablets schneller fertig.
+// Sehr kurze Sätze werden mit dem nächsten verbunden, sehr lange am Komma geteilt.
+function chunkOwn(lines){
+  const parts = [];
+  for (const l of lines) {
+    if (l.length <= 150) { parts.push(l); continue; }
+    let cur = ""; for (const p of l.split(/(?<=,)\s+/)) { if (cur && (cur + " " + p).length > 150) { parts.push(cur); cur = p; } else cur = cur ? cur + " " + p : p; }
+    if (cur) parts.push(cur);
+  }
+  const out = [];
+  for (const p of parts) { if (out.length && out[out.length-1].length < 40 && (out[out.length-1] + " " + p).length <= 150) out[out.length-1] += " " + p; else out.push(p); }
+  return out;
+}
+// Fertig gerechnete Sätze merken: Prefetch und Wiederholungen sind dann sofort da
+const ownCache = new Map();
+function ownVoiceParams(){
+  const age = OWN_AGE[profPref("age", "jung und motiviert")] ?? OWN_AGE["jung und motiviert"];
+  return {age, rate: (OWN_RATE[profPref("pitch", "tief")] ?? 0.9) * age.rate, ls: (OWN_LS[profPref("rate", "normal")] ?? 0.85) * (age.lsMul || 1), noiseW: age.noiseW};
+}
+function ownSynth(text, ls, noiseW){
+  const key = ls + "|" + noiseW + "|" + text;
+  if (ownCache.has(key)) { const v = ownCache.get(key); ownCache.delete(key); ownCache.set(key, v); return v; }
+  const p = ownCall({type: "synth", text: ttsText(text), lengthScale: ls, noiseW});
+  p.catch(() => ownCache.delete(key));
+  ownCache.set(key, p); while (ownCache.size > 60) ownCache.delete(ownCache.keys().next().value);
+  return p;
+}
+// Nacheinander rechnen (der Hintergrund-Rechner ist nie untätig), abbrechen sobald der Professor gestoppt wird
+function ownQueue(chunks, ls, noiseW, tok, max = Infinity){
+  let prev = Promise.resolve(); const jobs = [];
+  chunks.slice(0, max).forEach(c => { prev = prev.then(() => tok === prof.token ? ownSynth(c, ls, noiseW) : null); jobs.push(prev); });
+  return jobs;
+}
+function ownPrefetch(n){
+  if (!useOwnVoice()) return;
+  const tok = prof.token, {ls, noiseW} = ownVoiceParams();
+  ownQueue(chunkOwn(profScript(n)), ls, noiseW, tok, 3).forEach(j => j.catch(() => {}));
+}
 async function ownSpeak(chunks, onLine, onEnd){
   const tok = prof.token;
   if (!own.ctx || own.ctx.state === "closed") own.ctx = new (window.AudioContext || window.webkitAudioContext)();
   const ctx = own.ctx; ctx.resume().catch(() => {});
-  const age = OWN_AGE[profPref("age", "jung und motiviert")] ?? OWN_AGE["jung und motiviert"];
-  const rate = (OWN_RATE[profPref("pitch", "tief")] ?? 0.9) * age.rate, ls = (OWN_LS[profPref("rate", "normal")] ?? 0.85) * (age.lsMul || 1), noiseW = age.noiseW;
+  const {age, rate, ls, noiseW} = ownVoiceParams();
   own.lfos = own.lfos || []; const chain = ageChain(ctx, age);
   own.sources = []; let t = 0;
-  let next = ownCall({type: "synth", text: ttsText(chunks[0]), lengthScale: ls, noiseW});
+  const jobs = ownQueue(chunks, ls, noiseW, tok);
   for (let i = 0; i < chunks.length; i++) {
-    const audio = await next; if (tok !== prof.token) return;
-    if (i + 1 < chunks.length) next = ownCall({type: "synth", text: ttsText(chunks[i+1]), lengthScale: ls, noiseW});
+    const audio = await jobs[i]; if (tok !== prof.token || !audio) return;
     const buf = ctx.createBuffer(1, audio.length, 22050); buf.copyToChannel(audio, 0);
     const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = rate; src.connect(chain.input);
     if (chain.vib && src.detune) chain.vib.connect(src.detune);
@@ -644,6 +678,7 @@ function viewMon(n){
 }
 function bindMon(n){
   bindProf(n); setTimeout(ownWarmup, 600);
+  const tokNow = prof.token; setTimeout(() => { if (tokNow === prof.token && !prof.speaking) ownPrefetch(n); }, 1500);
   const b = $("#unfind"); if (!b) return;
   let armed = false;
   b.addEventListener("click", async () => {

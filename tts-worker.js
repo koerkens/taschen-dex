@@ -5,7 +5,7 @@ const base = self.location.href.replace(/[^/]*$/, "");
 let sess = null, ph = null, out = [], loading = null;
 function init(){
   if (!loading) loading = (async () => {
-    ort.env.wasm.wasmPaths = base + "vendor/"; ort.env.wasm.numThreads = 1;
+    ort.env.wasm.wasmPaths = base + "vendor/"; ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1; // mehrere Kerne, wenn der Browser es erlaubt
     ph = await createPiperPhonemize({print: l => out.push(l), printErr: () => {}, locateFile: f => base + "vendor/" + f, noInitialRun: true});
     const r = await fetch(base + "voice/thorsten.onnx"); if (!r.ok) throw new Error("Stimme fehlt");
     sess = await ort.InferenceSession.create(new Uint8Array(await r.arrayBuffer()), {executionProviders: ["wasm"]});

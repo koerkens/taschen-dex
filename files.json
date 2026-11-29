@@ -1,6 +1,6 @@
 {
- "version": "1.6.1",
- "notes": "Download stabiler auf Tablets.",
+ "version": "1.7.0",
+ "notes": "Professor spricht auf Tablets fl\u00fcssiger.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 75244,
-   "hash": "e2e4014d55ed04aa"
+   "size": 77105,
+   "hash": "cae9662b0396b409"
   },
   {
    "path": "data/dex.json",
@@ -119,8 +119,8 @@
   },
   {
    "path": "tts-worker.js",
-   "size": 1839,
-   "hash": "74fb75727e3b3882"
+   "size": 1962,
+   "hash": "b85184a50cb234d3"
   },
   {
    "path": "vendor/ort-wasm-simd-threaded.mjs",

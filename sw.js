@@ -3,7 +3,16 @@
    Ausnahme: Wenn dieser Service Worker selbst erneuert wird, bringt er die App
    einmalig auf den neuesten Stand (nur geänderte Dateien). So kommen Reparaturen
    auch bei einer App an, die sich nicht mehr öffnen lässt. */
-const SW_VERSION = 2;
+const SW_VERSION = 3;
+// Diese Kopfzeilen schalten "crossOriginIsolated" frei: Dann darf die KI mehrere Prozessorkerne nutzen.
+function isolated(resp){
+  if (!resp || resp.status === 0 || resp.type === "opaque") return resp;
+  const h = new Headers(resp.headers);
+  h.set("Cross-Origin-Embedder-Policy", "require-corp");
+  h.set("Cross-Origin-Opener-Policy", "same-origin");
+  h.set("Cross-Origin-Resource-Policy", "same-origin");
+  return new Response(resp.body, {status: resp.status, statusText: resp.statusText, headers: h});
+}
 const scopeUrl = p => new URL(p, self.registration.scope).href;
 
 async function currentName(){
@@ -54,9 +63,9 @@ self.addEventListener("fetch", e => {
         url.search = ""; url.hash = "";
         let r = await c.match(url.href);
         if (!r && req.mode === "navigate") r = await c.match(scopeUrl("index.html"));
-        if (r) return r;
+        if (r) return isolated(r);
       }
     } catch {}
-    return fetch(req);
+    return isolated(await fetch(req));
   })());
 });
