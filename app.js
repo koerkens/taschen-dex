@@ -94,20 +94,54 @@ const store = {
   getMeta(k){ return this.tx("meta", "readonly", s => s.get(k)); },
   setMeta(k, v){ return this.tx("meta", "readwrite", s => s.put(v, k)); }
 };
+/* ================= Notfall-Gedächtnis =================
+   Manche Kinder-Browser löschen beim Schließen den Speicher der App. Trainer und gefundene
+   Pokémon (ohne Fotos) stehen deshalb zusätzlich kompakt in einem Cookie und im localStorage. */
+const MIRROR = "tdexm";
+function bitsEncode(nums){ const b = new Uint8Array(129); nums.forEach(n => { b[n >> 3] |= 1 << (n & 7); }); let s = ""; b.forEach(x => { s += String.fromCharCode(x); }); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+function bitsDecode(str){ try { const s = atob(str.replace(/-/g, "+").replace(/_/g, "/")), out = []; for (let i = 0; i < s.length; i++) { const x = s.charCodeAt(i); for (let k = 0; k < 8; k++) if (x & (1 << k)) { const n = i * 8 + k; if (n >= 1 && n <= 1025) out.push(n); } } return out; } catch { return []; } }
+let mirrorTimer = 0;
+function mirrorSave(){
+  clearTimeout(mirrorTimer);
+  mirrorTimer = setTimeout(async () => { try {
+    const all = await store.allFinds();
+    const v = encodeURIComponent(JSON.stringify({a: activeId, t: trainers.map(t => [t.id, t.name, t.color, t.created, bitsEncode(all.filter(r => r.t === t.id).map(r => r.n))])}));
+    try { localStorage.setItem(MIRROR, v); } catch {}
+    if (v.length < 3800) document.cookie = `${MIRROR}=${v}; max-age=31536000; path=/; SameSite=Lax` + (location.protocol === "https:" ? "; Secure" : "");
+  } catch {} }, 300);
+}
+function mirrorLoad(){
+  let v = null; try { v = localStorage.getItem(MIRROR); } catch {}
+  if (!v) { const m = document.cookie.match(/(?:^|; )tdexm=([^;]*)/); if (m) v = m[1]; }
+  try { return v ? JSON.parse(decodeURIComponent(v)) : null; } catch { return null; }
+}
+async function mirrorRestore(){
+  const d = mirrorLoad(); if (!d || !Array.isArray(d.t) || !d.t.length) return false;
+  for (const [id, name, color, created, bits] of d.t) {
+    if (!id || !name || trainers.some(t => t.id === id)) continue;
+    const t = {id: String(id), name: String(name).slice(0, 24), color: TCOLORS.includes(color) ? color : TCOLORS[0], created: +created || Date.now()};
+    trainers.push(t); await store.putTrainer(t);
+    for (const n of bitsDecode(bits || "")) await store.put({t: t.id, n, at: Date.now(), medium: "other", thumb: null});
+  }
+  trainers.sort((a, b) => a.created - b.created);
+  const id = trainers.some(t => t.id === d.a) ? d.a : trainers[0]?.id; if (id) await switchTrainer(id);
+  return trainers.length > 0;
+}
 async function saveFound(rec){
   rec = {...rec, t: activeId}; found[rec.n] = rec; updatePill();
   try { await store.put(rec); } catch { toast("Speichern fehlgeschlagen. Ist der Speicher voll?"); }
+  mirrorSave();
 }
-async function removeFound(n){ delete found[n]; updatePill(); try { await store.del(activeId, n); } catch {} }
+async function removeFound(n){ delete found[n]; updatePill(); try { await store.del(activeId, n); } catch {} mirrorSave(); }
 async function switchTrainer(id){
   activeId = id; found = {};
   try { localStorage.setItem("tdex-trainer", id); } catch {}
   try { await store.setMeta("active", id); (await store.finds(id)).forEach(r => found[r.n] = r); } catch {}
-  updatePill();
+  updatePill(); mirrorSave();
 }
 async function createTrainer(name, color){
   const t = {id: "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name.trim().slice(0, 24), color, created: Date.now()};
-  trainers.push(t); await store.putTrainer(t);
+  trainers.push(t); await store.putTrainer(t); mirrorSave();
   if (trainers.length === 1) { // Funde aus der Version ohne Trainer übernehmen
     try { const old = await store.legacy(); for (const r of old) await store.put({...r, t: t.id}); if (old.length) await store.clearLegacy(); } catch {}
   }
@@ -970,6 +1004,7 @@ function viewWelcome(){
       <input id="tName" maxlength="24" placeholder="z. B. Mia" required>
       <div class="eyebrow">Deine Farbe</div>${colorPicker(newColor)}
       <button class="btn primary" type="submit">Los geht's</button>
+      <button class="btn" type="button" id="bNoName">Ohne Namen spielen</button>
     </form></div>`;
 }
 function viewTrainers(){
@@ -1007,12 +1042,12 @@ function bindTrainers(){
   document.querySelectorAll("[data-ren]").forEach(b => b.onclick = () => { editId = b.dataset.ren; delId = null; render(); $("[data-edit] input")?.focus(); });
   document.querySelectorAll("[data-edit]").forEach(f => f.onsubmit = async e => {
     e.preventDefault(); const t = trainers.find(x => x.id === f.dataset.edit), nm = f.nm.value.trim().slice(0, 24);
-    if (nm && t) { t.name = nm; await store.putTrainer(t); updatePill(); } editId = null; render();
+    if (nm && t) { t.name = nm; await store.putTrainer(t); updatePill(); mirrorSave(); } editId = null; render();
   });
   document.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => {
     const id = b.dataset.del;
     if (delId !== id) { delId = id; editId = null; render(); return; }
-    trainers = trainers.filter(t => t.id !== id); await store.delTrainer(id); await store.delAllOf(id); delId = null;
+    trainers = trainers.filter(t => t.id !== id); await store.delTrainer(id); await store.delAllOf(id); delId = null; mirrorSave();
     if (id === activeId) await switchTrainer(trainers[0].id);
     render();
   });
@@ -1025,7 +1060,9 @@ function render(){
   const h = routeOf(), v = $("#view"), m = /^mon-(\d+)$/.exec(h);
   const noTrainer = !activeTrainer();
   document.body.classList.toggle("onboarding", noTrainer);
-  if (noTrainer) { stopCam(); v.innerHTML = viewWelcome(); bindTrainerForms(t => { toast(`Hallo ${t.name}! Viel Spaß beim Sammeln.`); lastRoute = ""; location.hash = "dex"; render(); }); lastRoute = "welcome"; return; }
+  if (noTrainer) { stopCam(); v.innerHTML = viewWelcome();
+    $("#bNoName").onclick = async () => { await switchTrainer((await createTrainer("Trainer", newColor || TCOLORS[0])).id); newColor = null; lastRoute = ""; location.hash = "dex"; render(); };
+    bindTrainerForms(t => { toast(`Hallo ${t.name}! Viel Spaß beim Sammeln.`); lastRoute = ""; location.hash = "dex"; render(); }); lastRoute = "welcome"; return; }
   const tab = m ? "dex" : (["scan","sammlung"].includes(h) ? h : "dex");
   document.querySelectorAll(".tab").forEach(t => { if (t.dataset.tab === tab) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current"); });
   if (h !== "scan") stopCam();
@@ -1055,11 +1092,12 @@ addEventListener("hashchange", render);
     if (!trainers.some(t => t.id === id)) id = trainers[0]?.id || null;
     if (id) await switchTrainer(id);
   } catch { store.useMemory(); trainers = []; }
+  try { if (!trainers.length) await mirrorRestore(); } catch {} // Speicher wurde gelöscht? Aus dem Notfall-Gedächtnis zurückholen
   try {
     if (LINK_TRAINER) { // Trainer aus dem Link: anlegen oder wechseln, ohne zu fragen
       const t = trainers.find(x => x.name.toLowerCase() === LINK_TRAINER.toLowerCase()) || await createTrainer(LINK_TRAINER, TCOLORS[trainers.length % TCOLORS.length]);
       if (t.id !== activeId) await switchTrainer(t.id);
-    } else if (!trainers.length && store.mem) { // kein Speicher: Fragen bringt nichts, also direkt los
+    } else if (!trainers.length && store.mem && !navigator.cookieEnabled) { // gar kein Speicher: Fragen bringt nichts, also direkt los
       await switchTrainer((await createTrainer("Trainer", TCOLORS[0])).id);
     }
   } catch {}

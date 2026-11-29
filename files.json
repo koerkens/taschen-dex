@@ -1,6 +1,6 @@
 {
- "version": "1.7.3",
- "notes": "Trainer-Link auch als #trainer=Name.",
+ "version": "1.7.4",
+ "notes": "Trainer und Funde bleiben auch im Kinder-Browser erhalten.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 79271,
-   "hash": "c63a231f5f2fc0d4"
+   "size": 82230,
+   "hash": "bc6d2c829649b748"
   },
   {
    "path": "data/dex.json",
