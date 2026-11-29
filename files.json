@@ -1,6 +1,6 @@
 {
- "version": "1.7.0",
- "notes": "Professor spricht auf Tablets fl\u00fcssiger.",
+ "version": "1.7.1",
+ "notes": "Trainer per Link, ohne Namensabfrage im Kinder-Browser.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 77105,
-   "hash": "cae9662b0396b409"
+   "size": 78960,
+   "hash": "a1e5179a2ae37e18"
   },
   {
    "path": "data/dex.json",

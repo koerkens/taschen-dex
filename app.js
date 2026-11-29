@@ -15,6 +15,8 @@ let D = null, TYPES = {};
 // Läuft die App als Android-App (Fire-Tablet)? Dann ist alles schon eingebaut.
 const NATIVE = !!(window.Capacitor?.isNativePlatform?.() || window.Capacitor?.getPlatform?.() === "android" || window.androidBridge);
 const APK_URL = "https://github.com/koerkens/taschen-dex/releases/latest";
+// Fester Trainer über den Link, z. B. …/taschen-dex/?trainer=Ben – dann gibt es keine Namensabfrage
+const LINK_TRAINER = (() => { try { return (new URLSearchParams(location.search).get("trainer") || "").trim().slice(0, 24); } catch { return ""; } })();
 let found = {};
 const ui = {q:"", gen:"0", type:"", show:"all"};
 try { Object.assign(ui, JSON.parse(localStorage.getItem("tdex-ui") || "{}")); } catch {}
@@ -60,7 +62,17 @@ const store = {
     r.onsuccess = () => { this.db = r.result; this.db.onversionchange = () => { this.db.close(); location.reload(); }; res(); };
     r.onerror = () => rej(r.error);
   }); },
-  tx(name, mode, fn){ return new Promise((res, rej) => {
+  // Ohne IndexedDB (z. B. manche Kinder-Browser) läuft alles im Arbeitsspeicher weiter
+  mem: null,
+  useMemory(){ this.mem = {trainers: new Map(), finds: new Map(), meta: new Map()}; },
+  memTx(name, fn){ const m = this.mem; const out = fn({
+      getAll: () => ({result: name === "found" ? [] : [...m[name].values()]}),
+      put: (v, k) => { if (name === "meta") m.meta.set(k, v); else if (name === "trainers") m.trainers.set(v.id, v); else if (name === "finds") m.finds.set(v.t + ":" + v.n, v); },
+      delete: k => { if (name === "trainers") m.trainers.delete(k); else if (name === "finds") m.finds.delete(k[0] + ":" + k[1]); },
+      get: k => ({result: m.meta.get(k)}), clear(){},
+      index: () => ({getAll: r => ({result: [...m.finds.values()].filter(v => v.t === r)}), openKeyCursor: r => { for (const [k, v] of m.finds) if (v.t === r) m.finds.delete(k); return {}; }})
+    }); return Promise.resolve(out && out.result); },
+  tx(name, mode, fn){ if (this.mem) return this.memTx(name, fn); return new Promise((res, rej) => {
     const t = this.db.transaction(name, mode), s = t.objectStore(name), out = fn(s);
     t.oncomplete = () => res(out && out.result); t.onerror = () => rej(t.error);
   }); },
@@ -70,10 +82,10 @@ const store = {
   putTrainer(t){ return this.tx("trainers", "readwrite", s => s.put(t)); },
   delTrainer(id){ return this.tx("trainers", "readwrite", s => s.delete(id)); },
   allFinds(){ return this.tx("finds", "readonly", s => s.getAll()); },
-  finds(t){ return this.tx("finds", "readonly", s => s.index("t").getAll(IDBKeyRange.only(t))); },
+  finds(t){ return this.tx("finds", "readonly", s => s.index("t").getAll(this.mem ? t : IDBKeyRange.only(t))); },
   put(rec){ return this.tx("finds", "readwrite", s => s.put(rec)); },
   del(t, n){ return this.tx("finds", "readwrite", s => s.delete([t, n])); },
-  delAllOf(t){ return this.tx("finds", "readwrite", s => { const q = s.index("t").openKeyCursor(IDBKeyRange.only(t)); q.onsuccess = () => { const c = q.result; if (c) { s.delete(c.primaryKey); c.continue(); } }; }); },
+  delAllOf(t){ return this.tx("finds", "readwrite", s => { const q = s.index("t").openKeyCursor(this.mem ? t : IDBKeyRange.only(t)); q.onsuccess = () => { const c = q.result; if (c) { s.delete(c.primaryKey); c.continue(); } }; }); },
   getMeta(k){ return this.tx("meta", "readonly", s => s.get(k)); },
   setMeta(k, v){ return this.tx("meta", "readwrite", s => s.put(v, k)); }
 };
@@ -145,7 +157,7 @@ const off = {
 
 function renderSetup(){
   const el = $("#setup");
-  if (off.current && !off.busy) { el.hidden = true; return; }
+  if ((off.current || LINK_TRAINER || store.mem) && !off.busy) { el.hidden = true; return; }
   el.hidden = false;
   if (off.busy) {
     el.innerHTML = `<div class="setup"><b>Lade App für den Offline-Betrieb …</b><div class="prog"><i id="progBar" style="width:${off.progress*100}%"></i></div>
@@ -428,7 +440,8 @@ function ageChain(ctx, cfg){
   return {input, vib};
 }
 const own = {worker: null, pending: new Map(), id: 0, ctx: null, sources: [], failed: false};
-const useOwnVoice = () => profPref("engine", "own") === "own" && !own.failed && !!off.current;
+const aiReady = () => !!off.current || navigator.onLine; // offline eingerichtet oder gerade online
+const useOwnVoice = () => profPref("engine", "own") === "own" && !own.failed && aiReady();
 function ownWorker(){
   if (!own.worker) {
     own.worker = new Worker("tts-worker.js");
@@ -591,7 +604,7 @@ function kiSearch(){
   const q = ui.q.trim(), words = q.split(/\s+/).filter(Boolean);
   const nameHits = q && D.some(m => matches(m, q.toLowerCase()));
   // KI nur bei Beschreibungen: mehrere Wörter, oder ein Wort ohne Namenstreffer
-  if (!q || /^\d+$/.test(q) || q.length < 3 || (words.length < 2 && nameHits) || !off.current) { box.hidden = true; return; }
+  if (!q || /^\d+$/.test(q) || q.length < 3 || (words.length < 2 && nameHits) || !aiReady()) { box.hidden = true; return; }
   box.hidden = false;
   box.innerHTML = `<div class="ki-h"><span class="ki-badge">KI</span> Meinst du vielleicht …</div><p class="ki-wait">${ks.sess ? "Suche …" : "Die KI-Suche startet …"}</p>`;
   const seq = ++kiSeq;
@@ -617,12 +630,12 @@ function fillGrid(){
     const got = !!found[m.n];
     return `<a class="card ${got?"got":""}" href="#mon-${m.n}"><span class="no">Nr. ${pad(m.n)}</span>${got?`<span class="badge" title="Entdeckt">${check}</span>`:""}
       ${spr(m.n)}<span class="nm">${esc(m.de)}</span>${tyChips(m.t)}</a>`;
-  }).join("") : (q.length >= 3 && off.current && !/^\d+$/.test(q) ? "" : `<p class="empty" style="grid-column:1/-1">Keine Treffer. Ändere die Suche oder die Filter.</p>`);
+  }).join("") : (q.length >= 3 && aiReady() && !/^\d+$/.test(q) ? "" : `<p class="empty" style="grid-column:1/-1">Keine Treffer. Ändere die Suche oder die Filter.</p>`);
 }
 function bindDex(){
   fillGrid();
   $("#q").addEventListener("input", e => { ui.q = e.target.value; saveUi(); fillGrid(); kiSearch(); });
-  $("#q").addEventListener("focus", () => { if (off.current && !ks.sess) loadKS().catch(() => {}); }, {once: true});
+  $("#q").addEventListener("focus", () => { if (aiReady() && !ks.sess) loadKS().catch(() => {}); }, {once: true});
   kiSearch();
   $("#gen").addEventListener("change", e => { ui.gen = e.target.value; saveUi(); fillGrid(); });
   $("#type").addEventListener("change", e => { ui.type = e.target.value; saveUi(); fillGrid(); });
@@ -881,7 +894,7 @@ async function analyze(frames){ // frames: canvases
     scan.pickQ = ""; scan.phase = "result"; setStatus("");
   } catch (e) {
     scan.phase = "idle";
-    setStatus(off.current ? "Die Erkennung ist fehlgeschlagen. Versuch es nochmal." : "Die Erkennungs-KI ist noch nicht heruntergeladen. Richte die App oben einmal mit Internet ein.");
+    setStatus(aiReady() ? "Die Erkennung ist fehlgeschlagen. Versuch es nochmal." : "Ohne Internet geht das Scannen erst, wenn die App oben einmal heruntergeladen wurde.");
   }
   render();
   if (scan.phase === "result") $("#results")?.scrollIntoView({behavior: "smooth", block: "start"});
@@ -1036,7 +1049,15 @@ addEventListener("hashchange", render);
     if (!trainers.some(t => t.id === id)) id = await store.getMeta("active").catch(() => null);
     if (!trainers.some(t => t.id === id)) id = trainers[0]?.id || null;
     if (id) await switchTrainer(id);
-  } catch { toast("Lokaler Speicher nicht verfügbar. Funde werden nicht gespeichert."); }
+  } catch { store.useMemory(); trainers = []; }
+  try {
+    if (LINK_TRAINER) { // Trainer aus dem Link: anlegen oder wechseln, ohne zu fragen
+      const t = trainers.find(x => x.name.toLowerCase() === LINK_TRAINER.toLowerCase()) || await createTrainer(LINK_TRAINER, TCOLORS[trainers.length % TCOLORS.length]);
+      if (t.id !== activeId) await switchTrainer(t.id);
+    } else if (!trainers.length && store.mem) { // kein Speicher: Fragen bringt nichts, also direkt los
+      await switchTrainer((await createTrainer("Trainer", TCOLORS[0])).id);
+    }
+  } catch {}
   updatePill();
   try { const j = await dex; D = j.mons; TYPES = j.types; render(); }
   catch { $("#view").innerHTML = `<p class="empty">Die Pokémon-Daten konnten nicht geladen werden. Verbinde dich einmal mit dem Internet und öffne die App neu.</p>`; }
