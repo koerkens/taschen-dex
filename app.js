@@ -127,9 +127,11 @@ const off = {
       if (old && oldHash[f.path] === f.hash) { const r = await old.match(key); if (r) { await c.put(key, r); done += f.size; onProg(done / total); continue; } }
       const r = await fetch(f.path + "?dl=" + man.version, {cache: "no-store"});
       if (!r.ok || !r.body) throw new Error("Datei fehlt: " + f.path);
-      const rd = r.body.getReader(), chunks = []; let got = 0;
-      for (;;) { const {done: d, value} = await rd.read(); if (d) break; chunks.push(value); got += value.length; onProg((done + Math.min(got, f.size)) / total); }
-      await c.put(key, new Response(new Blob(chunks), {headers: {"Content-Type": r.headers.get("Content-Type") || "application/octet-stream"}}));
+      // Direkt in den Speicher streamen, ohne die ganze Datei im Arbeitsspeicher zu halten (wichtig für Tablets)
+      let got = 0; const base = done;
+      const counted = r.body.pipeThrough(new TransformStream({transform(chunk, ctl){ got += chunk.length; onProg((base + Math.min(got, f.size)) / total); ctl.enqueue(chunk); }}));
+      await c.put(key, new Response(counted, {headers: {"Content-Type": r.headers.get("Content-Type") || "application/octet-stream"}}));
+      if (got < f.size) throw new Error("Datei unvollständig: " + f.path);
       done += f.size;
     }
     await c.put(new URL("./", location.href).href, await c.match(new URL("index.html", location.href).href));
@@ -161,10 +163,15 @@ async function runInstall(man){
   off.busy = true; off.progress = 0; off.msg = ""; renderSetup();
   try {
     man = man || off.manifest || await off.remoteManifest();
+    try { await navigator.storage?.persist?.(); } catch {}
+    try { const est = await navigator.storage?.estimate?.(), need = man.files.reduce((a, f) => a + f.size, 0);
+      if (est && est.quota && est.quota - (est.usage || 0) < need * 1.05) throw new Error(`zu wenig Speicher: Dieser Browser erlaubt nur ${fmtMB(est.quota - (est.usage || 0))}, gebraucht werden ${fmtMB(need)}`); } catch (e) { if (String(e.message).startsWith("zu wenig")) throw e; }
     await off.install(man, p => { off.progress = p; const b = $("#progBar"), t = $("#progTxt"); if (b) b.style.width = (p*100) + "%"; if (t) t.textContent = Math.round(p*100) + " %"; });
     off.busy = false; renderSetup(); toast("Fertig! Die App funktioniert jetzt offline."); render();
   } catch (e) {
-    off.busy = false; off.msg = "Download unterbrochen. Prüfe die Internetverbindung und versuch es nochmal."; renderSetup();
+    let why = String(e && (e.name === "QuotaExceededError" ? "Speicher voll" : e.message) || e);
+    try { const est = await navigator.storage?.estimate?.(); if (est && est.quota) why += ` · erlaubt: ${fmtMB(est.quota)}, belegt: ${fmtMB(est.usage || 0)}`; } catch {}
+    off.busy = false; off.msg = `Download unterbrochen (${why}). Tippe nochmal auf „Jetzt herunterladen“, es geht dort weiter, wo es aufgehört hat.`; renderSetup();
   }
 }
 
