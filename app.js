@@ -105,7 +105,9 @@ function mirrorSave(){
   clearTimeout(mirrorTimer);
   mirrorTimer = setTimeout(async () => { try {
     const all = await store.allFinds();
-    const v = encodeURIComponent(JSON.stringify({a: activeId, t: trainers.map(t => [t.id, t.name, t.color, t.created, bitsEncode(all.filter(r => r.t === t.id).map(r => r.n))])}));
+    const pr = []; // Living-Dex-Projekte aller Trainer
+    for (const t of trainers) { let ps = null; try { ps = await store.getMeta("projects:" + t.id); } catch {} (ps || []).forEach(x => pr.push([t.id, x.id, x.kind, x.ref, x.name || "", x.created, bitsEncode(x.have || [])])); }
+    const v = encodeURIComponent(JSON.stringify({a: activeId, t: trainers.map(t => [t.id, t.name, t.color, t.created, bitsEncode(all.filter(r => r.t === t.id).map(r => r.n))]), p: pr}));
     try { localStorage.setItem(MIRROR, v); } catch {}
     if (v.length < 3800) document.cookie = `${MIRROR}=${v}; max-age=31536000; path=/; SameSite=Lax` + (location.protocol === "https:" ? "; Secure" : "");
   } catch {} }, 300);
@@ -124,6 +126,8 @@ async function mirrorRestore(){
     for (const n of bitsDecode(bits || "")) await store.put({t: t.id, n, at: Date.now(), medium: "other", thumb: null});
   }
   trainers.sort((a, b) => a.created - b.created);
+  if (Array.isArray(d.p)) { const by = {}; for (const [tid, id, kind, ref, name, created, bits] of d.p) (by[tid] = by[tid] || []).push({id, kind, ref, name, created, have: bitsDecode(bits || "")});
+    for (const tid in by) { try { if (!(await store.getMeta("projects:" + tid))) await store.setMeta("projects:" + tid, by[tid]); } catch {} } }
   const id = trainers.some(t => t.id === d.a) ? d.a : trainers[0]?.id; if (id) await switchTrainer(id);
   return trainers.length > 0;
 }
@@ -137,6 +141,7 @@ async function switchTrainer(id){
   activeId = id; found = {};
   try { localStorage.setItem("tdex-trainer", id); } catch {}
   try { await store.setMeta("active", id); (await store.finds(id)).forEach(r => found[r.n] = r); } catch {}
+  await loadProjects(); ui.proj = null;
   updatePill(); mirrorSave();
 }
 async function createTrainer(name, color){
@@ -720,6 +725,7 @@ function viewMon(n){
       <div class="stat" style="margin-top:4px;font-weight:600"><span>Gesamt</span><span class="n">${tot}</span><span></span></div>
     </div>
     <div class="box"><h2>Entwicklung</h2>${evoTree(m)}</div>
+    <div class="box"><h2>Wo finde ich es?</h2><div id="whereBox"></div></div>
     <div class="box"><h2>Dein Fund</h2>${f ? `<div class="disc">${f.thumb?`<img src="${esc(f.thumb)}" alt="Dein Foto von ${esc(m.de)}">`:""}
         <div><div class="tag new">Entdeckt</div><div style="margin-top:6px">am ${fmtDate(f.at)}${f.medium?`<br><span style="color:var(--muted)">als ${esc(MED[f.medium]||f.medium)}</span>`:""}</div>
         <button class="btn small" id="unfind" style="margin-top:8px">Fund entfernen</button></div></div>`
@@ -729,7 +735,7 @@ function viewMon(n){
   </div>`;
 }
 function bindMon(n){
-  bindProf(n); setTimeout(ownWarmup, 600);
+  bindProf(n); bindWhere(n); setTimeout(ownWarmup, 600);
   const tokNow = prof.token; setTimeout(() => { if (tokNow === prof.token && !prof.speaking) ownPrefetch(n); }, 1500);
   const b = $("#unfind"); if (!b) return;
   let armed = false;
@@ -1053,6 +1059,197 @@ function bindTrainers(){
   });
 }
 
+/* ================= Living Dex ================= */
+// Projekte pro Trainer: ein Spiel, eine Generation, eine Region oder alle Pokémon. Abgehakt wird, was man im Spiel schon hat.
+const LD = {data: null, fund: null, loading: null, projects: []};
+function loadLiving(){
+  if (!LD.loading) LD.loading = Promise.all([fetch("data/living.json").then(r => r.json()), fetch("data/fundorte.json").then(r => r.json())])
+    .then(([d, f]) => { LD.data = d; LD.fund = f; });
+  LD.loading.catch(() => { LD.loading = null; });
+  return LD.loading;
+}
+async function loadProjects(){ try { LD.projects = (await store.getMeta("projects:" + activeId)) || []; } catch { LD.projects = []; } }
+async function saveProjects(){ try { await store.setMeta("projects:" + activeId, LD.projects); } catch {} mirrorSave(); }
+const KINDS = {game: "Spiel", gen: "Generation", region: "Region", national: "Alle Pokémon"};
+function projSrc(p){ const d = LD.data; return p.kind === "game" ? d.games.find(x => x.id === p.ref) : p.kind === "gen" ? d.gens.find(x => x.id === p.ref) : p.kind === "region" ? d.regions.find(x => x.id === p.ref) : null; }
+function projDex(p){ if (p.kind === "national") return D.map(m => m.n); return projSrc(p)?.dex || []; }
+function projLabel(p){
+  if (p.kind === "national") return "Alle 1025 Pokémon";
+  const x = projSrc(p); if (!x) return "";
+  return p.kind === "game" ? "Pokémon " + x.name : p.kind === "gen" ? x.name : "Region " + x.name;
+}
+function projStats(p){ const dex = projDex(p), have = new Set(p.have); const got = dex.filter(n => have.has(n)).length; return {dex, got, total: dex.length, pct: dex.length ? got / dex.length : 0}; }
+const projById = id => LD.projects.find(p => p.id === id);
+const ldBar = (pct) => `<div class="ld-bar"><i style="width:${(pct*100).toFixed(1)}%"></i></div>`;
+function ldNeedsData(v){ if (LD.data && LD.fund) return false; v.innerHTML = `<p class="empty">Lade Living-Dex-Daten …</p>`; loadLiving().then(render).catch(() => { v.innerHTML = `<p class="empty">Die Living-Dex-Daten konnten nicht geladen werden. Verbinde dich einmal mit dem Internet.</p>`; }); return true; }
+
+function viewLiving(){
+  const list = LD.projects.map(p => { const s = projStats(p);
+    return `<a class="ld-proj" href="#lp-${p.id}"><div class="ld-proj-h"><b>${esc(p.name || projLabel(p))}</b><span class="n">${s.got} / ${s.total}</span></div>
+      <div class="eyebrow">${esc(KINDS[p.kind])}${p.name ? " · " + esc(projLabel(p)) : ""}</div>${ldBar(s.pct)}</a>`; }).join("");
+  return `<h1 style="font-size:24px;margin:4px 0 2px">Living Dex</h1>
+    <p style="margin:0 0 12px;color:var(--muted)">Fang jedes Pokémon und jede Entwicklungsstufe einmal und hake es hier ab.</p>
+    ${list ? `<div class="ld-list">${list}</div>` : `<div class="box"><b>Noch kein Projekt.</b><p style="margin:6px 0 0;color:var(--muted)">Leg los: Wähle ein Spiel, eine Generation oder eine Region.</p></div>`}
+    <a class="btn primary" href="#living-neu" style="margin-top:14px">+ Neues Projekt</a>`;
+}
+
+let ldNew = {kind: "game", ref: null};
+function viewLivingNew(){
+  const d = LD.data;
+  let opts = "";
+  if (ldNew.kind === "game") {
+    const byGen = {}; d.games.forEach(g => (byGen[g.gen] = byGen[g.gen] || []).push(g));
+    opts = Object.keys(byGen).map(gn => `<optgroup label="Generation ${gn}">${byGen[gn].map(g => `<option value="${g.id}" ${ldNew.ref===g.id?"selected":""}>Pokémon ${esc(g.name)} (${g.dex.length})</option>`).join("")}</optgroup>`).join("");
+  } else if (ldNew.kind === "gen") opts = d.gens.map(g => `<option value="${g.id}" ${ldNew.ref===g.id?"selected":""}>${esc(g.name)} (${g.dex.length})</option>`).join("");
+  else if (ldNew.kind === "region") opts = d.regions.map(g => `<option value="${g.id}" ${ldNew.ref===g.id?"selected":""}>${esc(g.name)} (${g.dex.length})</option>`).join("");
+  return `<a class="back" href="#living">← Living Dex</a>
+    <h1 style="font-size:24px;margin:6px 0 12px">Neues Projekt</h1>
+    <form id="fLd" class="box newtr" autocomplete="off">
+      <div class="eyebrow">Was willst du sammeln?</div>
+      <div class="seg" role="group">${Object.entries(KINDS).map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${ldNew.kind===k}">${l}</button>`).join("")}</div>
+      ${ldNew.kind !== "national" ? `<label class="eyebrow" for="ldRef">${KINDS[ldNew.kind]} auswählen</label><select id="ldRef">${opts}</select>` : `<p style="margin:0;color:var(--muted)">Alle 1025 Pokémon aus allen Generationen.</p>`}
+      <label class="eyebrow" for="ldName">Name (freiwillig)</label><input id="ldName" maxlength="30" placeholder="z. B. Mein Karmesin-Dex">
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="ldTake" checked> Schon gescannte Pokémon gleich abhaken</label>
+      <button class="btn primary" type="submit">Projekt anlegen</button>
+    </form>`;
+}
+function bindLivingNew(){
+  document.querySelectorAll("[data-kind]").forEach(b => b.onclick = () => { ldNew = {kind: b.dataset.kind, ref: null}; render(); });
+  $("#fLd").onsubmit = async e => {
+    e.preventDefault();
+    const ref = ldNew.kind === "national" ? 0 : +$("#ldRef").value;
+    const p = {id: "p" + Date.now().toString(36), kind: ldNew.kind, ref, name: $("#ldName").value.trim().slice(0, 30), created: Date.now(), have: []};
+    if ($("#ldTake").checked) { const dex = new Set(projDex(p)); p.have = Object.keys(found).map(Number).filter(n => dex.has(n)); }
+    LD.projects.push(p); await saveProjects(); location.hash = "lp-" + p.id;
+  };
+}
+
+const ldUi = {show: "all", q: ""};
+function viewProject(p){
+  const s = projStats(p);
+  return `<a class="back" href="#living">← Living Dex</a>
+    <div class="ld-head box">
+      <div class="ld-head-top"><div style="min-width:0"><div class="eyebrow">${esc(KINDS[p.kind])}</div><h1 style="font-size:22px;margin:2px 0 0">${esc(p.name || projLabel(p))}</h1>${p.name ? `<div style="color:var(--muted)">${esc(projLabel(p))}</div>` : ""}</div>
+        <div class="ld-count"><b id="ldGot">${s.got}</b><span>/ ${s.total}</span></div></div>
+      <div id="ldBarWrap">${ldBar(s.pct)}</div>
+      <div class="ld-actions"><a class="btn primary small" href="#lp-${p.id}-karte">📍 Wo finde ich die fehlenden?</a>
+        <button class="btn small" id="ldTake">Gescannte übernehmen</button><button class="btn small" id="ldDel">Projekt löschen</button></div>
+    </div>
+    <div class="tools">
+      <label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input id="ldQ" type="search" placeholder="Name oder Nummer" value="${esc(ldUi.q)}" autocomplete="off"></label>
+      <div class="seg" role="group">${[["all","Alle"],["miss","Fehlen"],["have","Habe ich"]].map(([k,l]) => `<button type="button" data-ldshow="${k}" aria-pressed="${ldUi.show===k}">${l}</button>`).join("")}</div>
+    </div>
+    <p class="eyebrow" style="margin:0 0 8px">Tippe ein Pokémon an, um es abzuhaken. Das ⓘ zeigt, wo du es findest.</p>
+    <div class="grid" id="ldGrid"></div>`;
+}
+function fillProject(p){
+  const have = new Set(p.have), q = ldUi.q.trim().toLowerCase();
+  const list = projDex(p).filter(n => { const m = D[n-1]; if (!m) return false;
+    if (ldUi.show === "miss" && have.has(n)) return false; if (ldUi.show === "have" && !have.has(n)) return false; return matches(m, q); });
+  $("#ldGrid").innerHTML = list.length ? list.map(n => { const m = D[n-1], h = have.has(n);
+    return `<div class="card ld-card ${h ? "got" : "sil"}" data-t="${n}" role="checkbox" aria-checked="${h}" tabindex="0"><span class="no">Nr. ${pad(n)}</span>
+      ${h ? `<span class="badge">${check}</span>` : ""}<a class="ld-info" href="#mon-${n}" aria-label="Infos zu ${esc(m.de)}">i</a>${spr(n)}<span class="nm">${esc(m.de)}</span></div>`; }).join("")
+    : `<p class="empty" style="grid-column:1/-1">${ldUi.show === "miss" ? "Nichts mehr offen. Du hast alle! 🎉" : "Keine Treffer."}</p>`;
+}
+function bindProject(p){
+  fillProject(p); ui.proj = p.id;
+  $("#ldQ").oninput = e => { ldUi.q = e.target.value; fillProject(p); };
+  document.querySelectorAll("[data-ldshow]").forEach(b => b.onclick = () => { ldUi.show = b.dataset.ldshow; document.querySelectorAll("[data-ldshow]").forEach(x => x.setAttribute("aria-pressed", x === b)); fillProject(p); });
+  const toggle = async el => {
+    const n = +el.dataset.t, i = p.have.indexOf(n);
+    if (i >= 0) p.have.splice(i, 1); else p.have.push(n);
+    const s = projStats(p); $("#ldGot").textContent = s.got; $("#ldBarWrap").innerHTML = ldBar(s.pct);
+    if (ldUi.show === "all") { const h = i < 0; el.classList.toggle("got", h); el.classList.toggle("sil", !h); el.setAttribute("aria-checked", h);
+      const bd = el.querySelector(".badge"); if (h && !bd) el.insertAdjacentHTML("afterbegin", `<span class="badge">${check}</span>`); if (!h && bd) bd.remove(); }
+    else fillProject(p);
+    if (s.got === s.total && i < 0) toast("Geschafft! Dein Living Dex ist komplett! 🎉");
+    await saveProjects();
+  };
+  $("#ldGrid").onclick = e => { if (e.target.closest(".ld-info")) return; const el = e.target.closest("[data-t]"); if (el) toggle(el); };
+  $("#ldGrid").onkeydown = e => { if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-t]")) { e.preventDefault(); toggle(e.target); } };
+  $("#ldTake").onclick = async () => { const dex = new Set(projDex(p)), before = p.have.length;
+    p.have = [...new Set([...p.have, ...Object.keys(found).map(Number).filter(n => dex.has(n))])]; await saveProjects();
+    toast(`${p.have.length - before} gescannte Pokémon abgehakt.`); render(); };
+  let armed = false;
+  $("#ldDel").onclick = async () => { if (!armed) { armed = true; $("#ldDel").textContent = "Wirklich löschen?"; return; }
+    LD.projects = LD.projects.filter(x => x.id !== p.id); await saveProjects(); location.hash = "living"; };
+}
+
+/* Fundorte ("Karte"): wo stecken die fehlenden Pokémon? */
+let _gwd = null;
+const gamesWithData = () => _gwd || (_gwd = LD.data.games.filter(g => g.enc.some(v => Object.values(LD.fund.enc).some(e => e[v]))));
+function encFor(n, game){ // [[loc, meth, min, max], ...] für ein Spiel (alle zugehörigen Versionen)
+  const e = LD.fund.enc[n]; if (!e) return [];
+  const out = new Map();
+  for (const v of game.enc) for (const [l, mth, a, b] of (e[v] || [])) { const k = l + ":" + mth, o = out.get(k); out.set(k, o ? [l, mth, Math.min(o[2], a), Math.max(o[3], b)] : [l, mth, a, b]); }
+  return [...out.values()];
+}
+function howToGet(n){ // Entwicklungsweg als Text
+  const ev = LD.data.evo[n]; if (!ev) return null;
+  return `Entwickle ${D[ev[0]-1]?.de || "?"}: ${ev[1]}`;
+}
+const lvText = (a, b) => a === b ? `Lv. ${a}` : `Lv. ${a}–${b}`;
+const natCmp = (a, b) => String(a || "").localeCompare(String(b || ""), "de", {numeric: true});
+function defaultGameFor(p){
+  const withData = gamesWithData();
+  if (p.kind === "game") return LD.data.games.find(g => g.id === p.ref);
+  if (ldUi.game) { const g = LD.data.games.find(x => x.id === ldUi.game); if (g) return g; }
+  if (p.kind === "region") { const reg = projSrc(p); const best = withData.filter(g => g.dex.some(n => reg.dex.includes(n))).sort((a, b) => b.dex.filter(n => reg.dex.includes(n)).length - a.dex.filter(n => reg.dex.includes(n)).length)[0]; if (best) return best; }
+  if (p.kind === "gen") { const g = withData.find(x => x.gen === p.ref); if (g) return g; }
+  return withData.find(g => g.id === 33) || withData[withData.length - 1];
+}
+function viewKarte(p){
+  const game = defaultGameFor(p), have = new Set(p.have), F = LD.fund;
+  const missing = projDex(p).filter(n => !have.has(n));
+  const byLoc = new Map(), noWild = [];
+  for (const n of missing) {
+    const e = encFor(n, game);
+    if (!e.length) { noWild.push(n); continue; }
+    for (const [l, mth, a, b] of e) { if (!byLoc.has(l)) byLoc.set(l, new Map()); const m = byLoc.get(l); if (!m.has(n)) m.set(n, []); m.get(n).push(F.methods[mth] + ", " + lvText(a, b)); }
+  }
+  const locs = [...byLoc.entries()].sort((a, b) => b[1].size - a[1].size || natCmp(F.locs[a[0]], F.locs[b[0]]));
+  const hasData = gamesWithData().includes(game);
+  const sel = p.kind === "game" ? "" : `<label class="eyebrow" for="ldGame">In welchem Spiel suchst du?</label>
+    <select id="ldGame" style="margin:4px 0 12px;width:100%">${gamesWithData().map(g => `<option value="${g.id}" ${g.id===game.id?"selected":""}>Pokémon ${esc(g.name)}</option>`).join("")}</select>`;
+  return `<a class="back" href="#lp-${p.id}">← ${esc(p.name || projLabel(p))}</a>
+    <h1 style="font-size:22px;margin:6px 0 2px">📍 Fundorte der fehlenden Pokémon</h1>
+    <p style="margin:0 0 10px;color:var(--muted)">${missing.length} fehlen noch${game ? ` · Orte aus Pokémon ${esc(game.name)}` : ""}${game?.fb ? ` (Fundorte wie in ${esc(game.fb)})` : ""}. Orte mit den meisten fehlenden Pokémon stehen oben.</p>
+    ${sel}
+    ${!hasData ? `<div class="box" style="margin-bottom:12px">Für dieses Spiel gibt es leider noch keine Fundort-Daten. Unten steht, wie du die Pokémon durch Entwicklung bekommst.</div>` : ""}
+    <div class="ld-locs">${locs.map(([l, m]) => `<details class="ld-loc"><summary><span class="pin">📍</span><b>${esc(F.locs[l] || "?")}</b><span class="n">${m.size}</span>
+        <span class="ld-mini">${[...m.keys()].slice(0, 8).map(n => spr(n)).join("")}</span></summary>
+        <ul>${[...m.entries()].map(([n, how]) => `<li><a href="#mon-${n}">${spr(n)}<span><b>${esc(D[n-1].de)}</b><br><span class="meta">${esc([...new Set(how)].join(" · "))}</span></span></a></li>`).join("")}</ul></details>`).join("")}</div>
+    ${noWild.length ? `<h2 style="font-size:18px;margin:18px 0 8px">Nicht wild zu finden</h2>
+      <div class="ld-nowild">${noWild.map(n => `<a href="#mon-${n}">${spr(n)}<span><b>${esc(D[n-1].de)}</b><br><span class="meta">${esc(howToGet(n) || "Tausch, Ei, Geschenk oder Event, oder aus einem anderen Spiel übertragen")}</span></span></a>`).join("")}</div>` : ""}`;
+}
+function bindKarte(p){ const s = $("#ldGame"); if (s) s.onchange = () => { ldUi.game = +s.value; render(); }; }
+
+/* Box auf der Pokémon-Seite: Wo finde ich es? (+ Abhaken im aktiven Projekt) */
+function whereHtml(n){
+  if (!LD.data || !LD.fund) return `<p style="margin:0;color:var(--muted)">Lade Fundorte …</p>`;
+  const p = ui.proj && projById(ui.proj), F = LD.fund;
+  let out = "";
+  if (p && projDex(p).includes(n)) { const h = p.have.includes(n);
+    out += `<button class="btn ${h ? "" : "primary"} small" id="ldMonToggle" style="margin-bottom:10px">${h ? "✓ Im Projekt abgehakt" : "In „" + esc(p.name || projLabel(p)) + "“ abhaken"}</button>`; }
+  const how = howToGet(n); if (how) out += `<p style="margin:0 0 8px"><b>Entwicklung:</b> ${esc(how.replace(/^Entwickle /, "aus "))}</p>`;
+  const games = LD.data.games.map(g => ({g, e: encFor(n, g).sort((a, b) => natCmp(F.locs[a[0]], F.locs[b[0]]))})).filter(x => x.e.length);
+  if (p?.kind === "game") {
+    games.sort((a, b) => (b.g.id === p.ref) - (a.g.id === p.ref));
+    const pg = projSrc(p);
+    if (pg && !games.some(x => x.g.id === pg.id)) out += `<p style="margin:0 0 8px"><b>In Pokémon ${esc(pg.name)}</b> kommt es nicht wild vor${pg.fb || !gamesWithData().includes(pg) ? " (oder es fehlen Fundort-Daten für dieses Spiel)" : ""}. ${how ? "Entwickle es, tausche es" : "Tausche es"} oder hol es aus einem anderen Spiel.</p>`;
+  }
+  if (!games.length) out += `<p style="margin:0;color:var(--muted)">Keine wilden Fundorte bekannt. Man bekommt es durch Entwicklung, Tausch, Ei, Geschenk oder Event.</p>`;
+  else out += `<div class="ld-where">${games.map(({g, e}, i) => `<details ${i === 0 ? "open" : ""}><summary>Pokémon ${esc(g.name)} <span class="n">${new Set(e.map(x => x[0])).size} Orte</span></summary>
+      <ul>${e.slice(0, 12).map(([l, mth, a, b]) => `<li>${esc(F.locs[l] || "?")} <span class="meta">· ${esc(F.methods[mth])}, ${lvText(a, b)}</span></li>`).join("")}${e.length > 12 ? `<li class="meta">… und ${e.length - 12} weitere</li>` : ""}</ul></details>`).join("")}</div>`;
+  return out;
+}
+function bindWhere(n){
+  const fill = () => { const box = $("#whereBox"); if (!box) return; box.innerHTML = whereHtml(n);
+    const b = $("#ldMonToggle"); if (b) b.onclick = async () => { const p = projById(ui.proj); const i = p.have.indexOf(n); if (i >= 0) p.have.splice(i, 1); else p.have.push(n); await saveProjects(); fill(); }; };
+  if (LD.data && LD.fund) fill(); else loadLiving().then(fill).catch(() => { const box = $("#whereBox"); if (box) box.innerHTML = `<p style="margin:0;color:var(--muted)">Fundorte gerade nicht verfügbar.</p>`; });
+}
+
 /* ================= Router ================= */
 let lastRoute = "";
 function render(){
@@ -1063,7 +1260,8 @@ function render(){
   if (noTrainer) { stopCam(); v.innerHTML = viewWelcome();
     $("#bNoName").onclick = async () => { await switchTrainer((await createTrainer("Trainer", newColor || TCOLORS[0])).id); newColor = null; lastRoute = ""; location.hash = "dex"; render(); };
     bindTrainerForms(t => { toast(`Hallo ${t.name}! Viel Spaß beim Sammeln.`); lastRoute = ""; location.hash = "dex"; render(); }); lastRoute = "welcome"; return; }
-  const tab = m ? "dex" : (["scan","sammlung"].includes(h) ? h : "dex");
+  const lp = /^lp-(\w+?)(-karte)?$/.exec(h);
+  const tab = m ? "dex" : lp || h.startsWith("living") ? "living" : (["scan","sammlung","trainer"].includes(h) ? h : "dex");
   document.querySelectorAll(".tab").forEach(t => { if (t.dataset.tab === tab) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current"); });
   if (h !== "scan") stopCam();
   profStop();
@@ -1072,6 +1270,16 @@ function render(){
   else if (h === "scan") { v.innerHTML = viewScan(); bindScan(); }
   else if (h === "sammlung") { v.innerHTML = viewStats(); bindStats(); }
   else if (h === "trainer") { v.innerHTML = viewTrainers(); bindTrainers(); }
+  else if (h === "living" || h === "living-neu" || lp) {
+    if (!ldNeedsData(v)) {
+      const p = lp && projById(lp[1]);
+      if (lp && !p) { location.hash = "living"; return; }
+      if (h === "living") { v.innerHTML = viewLiving(); }
+      else if (h === "living-neu") { v.innerHTML = viewLivingNew(); bindLivingNew(); }
+      else if (lp[2]) { v.innerHTML = viewKarte(p); bindKarte(p); }
+      else { if (same && $("#ldGrid")) { fillProject(p); return; } v.innerHTML = viewProject(p); bindProject(p); }
+    }
+  }
   else { if (same && $("#grid")) { fillGrid(); return; } v.innerHTML = viewDex(); bindDex(); }
   let sy = 0; try { sy = +sessionStorage.getItem("tdex-y") || 0; } catch {}
   scrollTo(0, same ? y : (h === "dex" ? sy : 0));

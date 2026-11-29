@@ -1,16 +1,16 @@
 {
- "version": "1.7.4",
- "notes": "Trainer und Funde bleiben auch im Kinder-Browser erhalten.",
+ "version": "1.8.0",
+ "notes": "Neu: Living Dex mit Projekten, Abhaken und Fundorten.",
  "files": [
   {
    "path": "index.html",
-   "size": 3847,
-   "hash": "db469dbcd3f90b3b"
+   "size": 4386,
+   "hash": "2b56054a4a8d1e1d"
   },
   {
    "path": "app.js",
-   "size": 82230,
-   "hash": "bc6d2c829649b748"
+   "size": 100218,
+   "hash": "2e8eb58248c031b5"
   },
   {
    "path": "data/dex.json",
@@ -21,6 +21,16 @@
    "path": "data/emb.bin",
    "size": 7347200,
    "hash": "816ccb248bd54751"
+  },
+  {
+   "path": "data/fundorte.json",
+   "size": 595780,
+   "hash": "f0afec4519348fbf"
+  },
+  {
+   "path": "data/living.json",
+   "size": 76213,
+   "hash": "5d42f46567470a78"
   },
   {
    "path": "data/medium.json",
@@ -114,8 +124,8 @@
   },
   {
    "path": "style.css",
-   "size": 19618,
-   "hash": "bf6ca65475384212"
+   "size": 22182,
+   "hash": "a71096019319cb2e"
   },
   {
    "path": "tts-worker.js",
