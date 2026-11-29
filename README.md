@@ -11,6 +11,17 @@ Ein inoffizielles Pokémon-Fanlexikon fürs Handy. Es läuft **komplett offline*
    - **iPhone (Safari):** Teilen-Knopf → „Zum Home-Bildschirm“
 4. Ab jetzt die App über das Symbol öffnen. Sie funktioniert auch im Flugmodus.
 
+## Android-App (z. B. Fire-Tablet, Kinderprofil)
+
+Die App gibt es auch als Android-App, in der alles schon eingebaut ist: **https://github.com/koerkens/taschen-dex/releases/latest** → `taschen-dex.apk`.
+
+1. Am Tablet im **Elternprofil**: Einstellungen → Sicherheit & Datenschutz → „Apps aus unbekannten Quellen“ für Silk erlauben.
+2. Den Link oben im Silk-Browser öffnen, `taschen-dex.apk` herunterladen und installieren (rund 240 MB, am besten im WLAN).
+3. Für das Kind freigeben: Einstellungen → Profile & Familienbibliothek → Kind → „Inhalte hinzufügen“ → Apps → Taschen-Dex.
+4. Beim ersten Öffnen die Kamera erlauben.
+
+Gebaut wird die App automatisch von GitHub Actions (`.github/workflows/apk.yml`, Capacitor-Hülle in `apk/`), sobald ein Tag `apk-…` hochgeladen wird. `apk/debug.keystore` ist ein bewusst öffentlicher Schlüssel, damit neue Versionen über die alte installiert werden können.
+
 ## So funktioniert die Erkennung
 
 Die App enthält das Bilderkennungsmodell CLIP (ViT-B/16, quantisiert, rund 85 MB). Es läuft direkt im Browser über ONNX Runtime Web. Für jedes Pokémon sind Vergleichswerte aus mehreren Bildern und aus seinem Namen gespeichert. Dein Foto wird damit verglichen, und die App schlägt die drei ähnlichsten Pokémon vor. Du tippst auf das richtige. Fotos und Funde bleiben auf dem Handy (IndexedDB).

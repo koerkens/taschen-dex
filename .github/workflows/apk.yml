@@ -1,0 +1,39 @@
+# Baut die Android-App (APK) für Fire-Tablets und andere Android-Geräte.
+# Start: ein Tag "apk-…" hochladen (z. B. apk-1.5.1) oder per Hand unter "Actions".
+name: Android-App bauen
+on:
+  push:
+    tags: ["apk-*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - uses: actions/setup-java@v4
+        with: { distribution: "temurin", java-version: "21" }
+      - name: Web-App einpacken
+        run: python3 apk/prepare.py www
+      - name: Android-Projekt erzeugen
+        working-directory: apk
+        run: |
+          npm install --no-audit --no-fund
+          npx cap add android
+          python3 prepare.py android
+          npx cap sync android
+      - name: Gleichbleibender Signaturschlüssel (damit Updates installierbar sind)
+        run: mkdir -p ~/.android && cp apk/debug.keystore ~/.android/debug.keystore
+      - name: APK bauen
+        working-directory: apk/android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Veröffentlichen
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          cp apk/android/app/build/outputs/apk/debug/app-debug.apk taschen-dex.apk
+          VER=$(python3 -c "import json;print(json.load(open('files.json'))['version'])")
+          TAG="${GITHUB_REF_NAME}"; [ "${GITHUB_REF_TYPE}" = "tag" ] || TAG="apk-$VER-run$GITHUB_RUN_NUMBER"
+          gh release create "$TAG" taschen-dex.apk --title "Taschen-Dex $VER (Android)" --notes "Android-App für Fire-Tablets und andere Android-Geräte. Version $VER." --latest

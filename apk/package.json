@@ -1,0 +1,11 @@
+{
+  "name": "taschen-dex-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Android-Hülle (Capacitor) für den Taschen-Dex",
+  "dependencies": {
+    "@capacitor/android": "8.6.0",
+    "@capacitor/cli": "8.6.0",
+    "@capacitor/core": "8.6.0"
+  }
+}

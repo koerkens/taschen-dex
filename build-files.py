@@ -7,7 +7,8 @@ notes = sys.argv[2] if len(sys.argv) > 2 else ""
 skip = {"files.json", "build-files.py", "README.md", ".nojekyll"}
 files = []
 for d, _, fs in os.walk(root):
-    if "/." in d.replace(root, ""): continue
+    rel_d = d.replace(root, "")
+    if "/." in rel_d or rel_d.startswith("/apk"): continue  # Android-Hülle gehört nicht zur Web-App
     for f in sorted(fs):
         rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")
         if rel in skip or rel.startswith(".") or rel == "sw.js": continue

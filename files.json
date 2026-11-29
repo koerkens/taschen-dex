@@ -1,6 +1,6 @@
 {
- "version": "1.5.1",
- "notes": "Professor spricht etwas ruhiger.",
+ "version": "1.6.0",
+ "notes": "Neu: Android-App f\u00fcr Fire-Tablets.",
  "files": [
   {
    "path": "index.html",
@@ -9,8 +9,8 @@
   },
   {
    "path": "app.js",
-   "size": 73605,
-   "hash": "f166548b4a71f11e"
+   "size": 74307,
+   "hash": "481e70f38cf740a8"
   },
   {
    "path": "data/dex.json",

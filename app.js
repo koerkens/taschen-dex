@@ -12,6 +12,9 @@ const MED = {plush:"Stofftier",game:"Videospiel",anime:"Serie / Film",card:"Samm
 const MEDKEYS = Object.keys(MED);
 
 let D = null, TYPES = {};
+// Läuft die App als Android-App (Fire-Tablet)? Dann ist alles schon eingebaut.
+const NATIVE = !!(window.Capacitor?.isNativePlatform?.() || window.Capacitor?.getPlatform?.() === "android" || window.androidBridge);
+const APK_URL = "https://github.com/koerkens/taschen-dex/releases/latest";
 let found = {};
 const ui = {q:"", gen:"0", type:"", show:"all"};
 try { Object.assign(ui, JSON.parse(localStorage.getItem("tdex-ui") || "{}")); } catch {}
@@ -680,7 +683,7 @@ function viewStats(){
       <select id="selAge" aria-label="Klang der Stimme">${Object.keys(OWN_AGE).map(k => `<option value="${k}" ${profPref("age","jung und motiviert")===k?"selected":""}>Klang: ${k}</option>`).join("")}</select></span></div>
     <p class="prof-note" id="sysNote" style="margin:0">Du hörst eine Frauenstimme? Dann stell im Handy eine männliche deutsche Stimme ein. Samsung: Einstellungen → Allgemeine Verwaltung → Text-zu-Sprache → beim bevorzugten Modul auf das Zahnrad → Deutsch → männliche Stimme wählen. Andere Android-Handys: Einstellungen → Bedienungshilfen → Text-in-Sprache. Danach die App einmal schließen und neu öffnen.</p>
     <div class="line"><span>Alle Trainer und Funde sichern oder auf ein neues Handy übertragen</span>
-      <span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn small" id="bExport">Sicherung speichern</button><button class="btn small" id="bImport">Sicherung laden</button></span></div>
+      <span style="display:flex;gap:6px;flex-wrap:wrap">${NATIVE ? "" : `<button class="btn small" id="bExport">Sicherung speichern</button>`}<button class="btn small" id="bImport">Sicherung laden</button></span></div>
     <input type="file" id="inImport" accept="application/json,.json" hidden>
   </section>
   <p class="note">Alles läuft auf deinem Handy: Deine Fotos und Funde verlassen das Gerät nie. Nur „Nach Updates suchen“ verbindet sich mit dem Internet.
@@ -715,12 +718,13 @@ function bindStats(){
     msg.textContent = "Suche nach Updates …";
     let man; try { man = await off.remoteManifest(); } catch { msg.textContent = "Keine Internetverbindung. Die App funktioniert trotzdem weiter."; return; }
     if (off.current && man.version === off.current.version) { msg.textContent = "Du hast die neueste Version."; return; }
+    if (NATIVE) { msg.innerHTML = `Version <b>${esc(man.version)}</b> ist verfügbar. ${esc(man.notes || "")} Lade im Elternprofil die neue App-Datei herunter und installiere sie: <b>github.com/koerkens/taschen-dex/releases</b>. Deine Funde bleiben dabei erhalten.`; return; }
     const old = {}; (off.current?.files || []).forEach(f => old[f.path] = f.hash);
     const size = man.files.filter(f => old[f.path] !== f.hash).reduce((a, f) => a + f.size, 0);
     msg.innerHTML = `Version <b>${esc(man.version)}</b> ist verfügbar (${fmtMB(size)}). ${esc(man.notes || "")} <button class="btn small primary" id="bDoUpd">Installieren</button>`;
     $("#bDoUpd").onclick = async () => { scrollTo(0, 0); await runInstall(man); if (off.current?.version === man.version) location.reload(); };
   };
-  $("#bExport").onclick = async () => {
+  if ($("#bExport")) $("#bExport").onclick = async () => {
     let finds = []; try { finds = await store.allFinds(); } catch {}
     const blob = new Blob([JSON.stringify({app: "taschen-dex", v: 2, at: Date.now(), trainers, finds})], {type: "application/json"});
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "taschen-dex-sicherung.json"; document.body.append(a); a.click(); a.remove();
@@ -982,7 +986,7 @@ addEventListener("hashchange", render);
 /* ================= Start ================= */
 (async () => {
   // Nichts beim Start darf die App blockieren: Service Worker und Netz laufen nebenher.
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (!NATIVE && "serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   const dex = fetch("data/dex.json").then(r => r.json());
   try {
     await store.open(); trainers = (await store.trainers()).sort((a, b) => a.created - b.created);
@@ -994,9 +998,9 @@ addEventListener("hashchange", render);
   updatePill();
   try { const j = await dex; D = j.mons; TYPES = j.types; render(); }
   catch { $("#view").innerHTML = `<p class="empty">Die Pokémon-Daten konnten nicht geladen werden. Verbinde dich einmal mit dem Internet und öffne die App neu.</p>`; }
-  off.current = await off.localManifest().catch(() => null);
+  off.current = NATIVE ? await fetch("files.json").then(r => r.json()).catch(() => null) : await off.localManifest().catch(() => null);
   renderSetup();
-  if (!off.current) { try { off.manifest = await off.remoteManifest(); renderSetup(); } catch {} }
+  if (!off.current && !NATIVE) { try { off.manifest = await off.remoteManifest(); renderSetup(); } catch {} }
   if (location.hash === "#sammlung") render();
 })();
 })();
