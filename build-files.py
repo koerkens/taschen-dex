@@ -8,7 +8,7 @@ skip = {"files.json", "build-files.py", "README.md", ".nojekyll"}
 files = []
 for d, _, fs in os.walk(root):
     rel_d = d.replace(root, "")
-    if "/." in rel_d or rel_d.startswith("/apk"): continue  # Android-Hülle gehört nicht zur Web-App
+    if "/." in rel_d or rel_d.startswith(("/apk", "/synology-dms")): continue  # Android-Hülle und NAS-Paket gehören nicht zur Web-App
     for f in sorted(fs):
         rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/")
         if rel in skip or rel.startswith(".") or rel == "sw.js": continue
